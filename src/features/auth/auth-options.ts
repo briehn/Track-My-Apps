@@ -1,5 +1,5 @@
 import { PrismaAdapter } from "@auth/prisma-adapter";
-import type { NextAuthConfig } from "next-auth";
+import { AuthError, type NextAuthConfig } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
 
 import { prisma } from "@/server/db/prisma";
@@ -31,13 +31,18 @@ export const authOptions = {
   pages: {
     signIn: "/sign-in",
   },
+  logger: {
+    error(error) {
+      // Provider errors can contain request parameters, adapter inputs or session data.
+      console.error("Authentication failed", error instanceof AuthError ? error.type : "Unknown");
+    },
+  },
   callbacks: {
     session({ session, user }) {
-      if (session.user) {
-        session.user.id = user.id;
-      }
-
-      return session;
+      // The database adapter passes the entire row, including the HttpOnly
+      // cookie's value. Only return the fields intended for browser clients.
+      const { id, name, email } = user;
+      return { user: { id, name, email }, expires: session.expires };
     },
   },
 } satisfies NextAuthConfig;
