@@ -52,17 +52,14 @@ const inMemoryRateLimitState = new Map<string, InMemoryRateLimitEntry>();
 const ratelimiterCache = new Map<AuthRateLimitPolicy["id"], Ratelimit>();
 const loggedWarnings = new Set<string>();
 
-function logRateLimitWarningOnce(key: string, message: string, error?: unknown) {
+function logRateLimitWarningOnce(key: string, message: string) {
   if (loggedWarnings.has(key)) {
     return;
   }
 
   loggedWarnings.add(key);
 
-  console.warn(message, {
-    errorMessage:
-      error instanceof Error ? error.message : typeof error === "string" ? error : null,
-  });
+  console.warn(message);
 }
 
 function hasRedisRateLimitEnv() {
@@ -204,11 +201,10 @@ export async function checkAuthRateLimit(options: {
       policyId: policy.id,
       store: "upstash",
     };
-  } catch (error) {
+  } catch {
     logRateLimitWarningOnce(
       `auth-rate-limit-store-error:${policy.id}`,
       "Auth rate limiting fell back to the in-memory store after an Upstash Redis error.",
-      error,
     );
 
     return consumeInMemoryRateLimit(key, policy);
