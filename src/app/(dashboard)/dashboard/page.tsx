@@ -1,128 +1,99 @@
+import Image from "next/image";
 import Link from "next/link";
-
-import { LinkButton } from "@/components/ui/link-button";
-import { ApplicationPipeline } from "@/features/jobs/components/application-pipeline";
+import { ArrowDown, ArrowUpRight, Clock3, Flag } from "lucide-react";
+import { JobSnapshot } from "@/features/jobs/components/application-pipeline";
 import { DashboardFocusSummary } from "@/features/jobs/components/dashboard-focus-summary";
-import {
-  type DashboardSummary,
-  getDashboardSummaryForCurrentUser,
-} from "@/features/jobs/dashboard-queries";
-import { statusLabels, type ApplicationStatus } from "@/features/jobs/status";
+import { FirstJob } from "@/features/jobs/components/first-job";
+import { FragmentFocus } from "@/features/jobs/components/fragment-focus";
+import { getDashboardSummaryForCurrentUser } from "@/features/jobs/dashboard-queries";
+import { requireUser } from "@/features/auth/require-user";
+import { issueDraft } from "@/lib/writes";
+import { formatDay } from "@/lib/calendar";
 
-const dateFormatter = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
+type Props = { searchParams: Promise<{kind?: string}> };
 
-function formatDate(date: Date) {
-  return dateFormatter.format(date);
-}
+export const metadata = { title: "Agenda | Track My Apps" };
 
-const statusClasses: Record<ApplicationStatus, string> = {
-  SAVED: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-  APPLIED: "bg-sky-100 text-sky-700 dark:bg-sky-400/10 dark:text-sky-300",
-  INTERVIEWING: "bg-amber-100 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300",
-  OFFER: "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300",
-  REJECTED: "bg-rose-100 text-rose-700 dark:bg-rose-400/10 dark:text-rose-300",
-  ARCHIVED: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-};
-
-export default async function DashboardPage() {
-  const summary: DashboardSummary = await getDashboardSummaryForCurrentUser();
-  const todayFocus = summary.todayFocus;
-
-  return (
-    <div className="space-y-8 lg:space-y-10">
-      <h1 className="sr-only">Dashboard</h1>
-
-      <DashboardFocusSummary focus={todayFocus} />
-
-      <section className="grid gap-5 xl:grid-cols-3">
-        <div className="xl:col-span-2">
-          <ApplicationPipeline
-            activeTotal={summary.activeTotal}
-            statusCounts={summary.statusCounts}
-          />
-        </div>
-
-        <section aria-labelledby="upcoming-dates-heading" className="rounded-2xl bg-slate-100/60 p-5 dark:bg-slate-900/45">
-          <div>
-            <h2 id="upcoming-dates-heading" className="text-sm font-semibold text-slate-900 dark:text-slate-100">Upcoming Dates</h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Deadlines and follow-ups.</p>
-          </div>
-          {summary.upcomingJobs.length > 0 ? (
-            <div className="mt-4 divide-y divide-slate-200/80 dark:divide-slate-800">
-              {summary.upcomingJobs.map((job) => {
-                const date = job.deadline ?? job.followUpAt;
-                const label = job.deadline ? "Deadline" : "Follow-up";
-
-                return (
-                <Link
-                  key={job.id}
-                  href={`/jobs/${job.id}`}
-                  className="block rounded-md py-3 transition-colors first:pt-0 last:pb-0 hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:hover:bg-slate-800/70 dark:focus-visible:ring-sky-400 dark:focus-visible:ring-offset-slate-950"
-                >
-                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                      {job.title}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{job.company}</p>
-                    {date ? (
-                      <p className="mt-2 text-xs font-medium text-sky-700 dark:text-sky-300">
-                        {label} {formatDate(date)}
-                      </p>
-                    ) : null}
-                </Link>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="mt-4 text-sm leading-6 text-slate-500 dark:text-slate-400">No upcoming dates.</p>
-          )}
-        </section>
-      </section>
-
-      <section aria-labelledby="recent-jobs-heading">
+export default async function Dashboard({ searchParams }: Props) {
+  const [summary, {kind}, user] = await Promise.all([getDashboardSummaryForCurrentUser(), searchParams, requireUser()]);
+  const { calendar, total, agenda, note, recentJobs, prep } = summary;
+  const { closing, nearest, week } = agenda;
+  const date = new Intl.DateTimeFormat("en-US", {
+    weekday: "long", month: "long", day: "numeric", timeZone: calendar.zone,
+  }).format(calendar.now);
+  const year = calendar.today.slice(0, 4);
+  if (!total) return (
+    <div className="mx-auto max-w-[58rem]">
+      <div className="grid items-center gap-6 min-[731px]:grid-cols-2 min-[731px]:gap-14 min-[731px]:py-16">
         <div>
-          <h2 id="recent-jobs-heading" className="text-base font-semibold tracking-tight text-slate-950 dark:text-slate-100">Recent Jobs</h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Latest active roles.</p>
+          <Image src="/folio/files.svg" alt="" width={176} height={120} className="mb-6 max-[730px]:w-28" />
+          <h1 className="folio-identity mb-3">Start with one job</h1>
+          <p className="max-w-[40ch] text-base text-muted-foreground">
+            Save the company and role now. Add a deadline, a contact or a note whenever you’re ready.
+          </p>
         </div>
-        <div className="mt-4 divide-y divide-slate-200/90 dark:divide-slate-800">
-          {summary.recentJobs.length > 0 ? (
-            summary.recentJobs.map((job) => (
-                <Link
-                  key={job.id}
-                  href={`/jobs/${job.id}`}
-                  className="block rounded-md py-4 transition-colors first:pt-0 last:pb-0 hover:bg-slate-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:hover:bg-slate-900/70 dark:focus-visible:ring-sky-400 dark:focus-visible:ring-offset-slate-950"
-                >
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                        {job.title}
-                      </p>
-                      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                        {job.company}
-                      </p>
-                    </div>
-                    <div className="flex flex-col gap-1 sm:items-end">
-                      <span className={["inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium", statusClasses[job.status]].join(" ")}>
-                        {statusLabels[job.status]}
-                      </span>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Saved {formatDate(job.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                </Link>
-              ))
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-4 py-3">
-              <p className="text-sm text-slate-500 dark:text-slate-400">No active jobs yet. Add your first role to start tracking your search.</p>
-              <LinkButton href="/jobs/new">Add job</LinkButton>
-            </div>
-          )}
-        </div>
-      </section>
+        <FirstJob token={issueDraft(user.id, "job")} />
+      </div>
+      <details className="mt-4">
+        <summary className="py-2 text-sm font-semibold hover:underline">Explore job stages</summary>
+        <JobSnapshot summary={summary} />
+      </details>
     </div>
+  );
+  const nextDate = nearest && formatDay(nearest.date);
+  return (
+    <>
+      <FragmentFocus />
+      <div className="mb-4 grid items-center gap-x-4 gap-y-1 min-[961px]:grid-cols-[1fr_auto]">
+        <h1 className="folio-identity" id="agenda" tabIndex={-1}>{date}</h1>
+        <p className="flex flex-wrap gap-x-1 text-sm text-muted-foreground min-[961px]:justify-end">
+          <span>{year}</span>
+          {agenda.live.length > 0 && <span>· {agenda.live.length} {agenda.live.length === 1 ? "commitment" : "commitments"}</span>}
+          {agenda.due > 0 && <span>· {agenda.due} due today</span>}
+          {agenda.overdue > 0 && <span>· <strong className="text-destructive">{agenda.overdue} overdue</strong></span>}
+        </p>
+        <div className="folio-meta flex flex-wrap items-center gap-x-4 max-[960px]:order-last empty:hidden min-[961px]:col-start-1">
+          {closing > 0 && <a className="inline-flex min-h-7 items-center gap-1.5 font-semibold text-deadline underline-offset-4 hover:underline" href={"/dashboard?kind=deadline#entry-" + agenda.live[0].key}>
+            <Flag size={15} aria-hidden />{closing} closing today
+          </a>}
+          {nearest && nextDate && <>
+            <a className="inline-flex min-h-7 items-center max-[730px]:order-last text-deadline underline decoration-from-font underline-offset-4 hover:decoration-2" href={"/dashboard?kind=deadline#entry-" + nearest.key}>
+              <span>Next deadline · <bdi>{nearest.job.company}</bdi> · <time dateTime={nearest.day} aria-label={nextDate}>{nearest.day.startsWith(year) ? nextDate.split(",")[0] : nextDate}</time></span>
+            </a>
+            {week > 0 && <span>{week} in the next 7 days</span>}
+          </>}
+        </div>
+        <div className="folio-meta flex flex-wrap items-center justify-between gap-x-2 min-[961px]:col-start-2 min-[961px]:justify-end">
+          <span className="inline-flex items-center gap-1.5"><Clock3 size={14} aria-hidden />{calendar.zone}{calendar.fallback && " (fallback)"}</span>
+          <a href="#job-status" className="inline-flex min-h-7 items-center gap-1 hover:underline min-[961px]:hidden">Job status <ArrowDown size={14} aria-hidden /></a>
+        </div>
+      </div>
+      <div className="grid items-start gap-7 min-[961px]:grid-cols-[minmax(0,1fr)_28%] min-[961px]:gap-10">
+        <DashboardFocusSummary filter={kind} summary={summary} />
+        <aside className="min-w-0 space-y-4">
+          <JobSnapshot summary={summary} />
+          {note && <Link href={`/jobs/${note.job.id}?from=agenda#notes`} className="group block rounded-lg border bg-card p-5 hover:border-input">
+            <h2 className="folio-section mb-3">Latest note</h2>
+            <div>
+              <strong className="group-hover:underline"><bdi>{note.job.company}</bdi> <ArrowUpRight size={16} className="inline text-muted-foreground" aria-hidden /></strong>
+              <span className="folio-meta mt-1 block"><bdi>{note.job.title}</bdi>{note.job.location && " · " + note.job.location}</span>
+            </div>
+            <p className="mt-2 line-clamp-5 text-sm leading-[1.375rem] whitespace-pre-wrap" dir="auto">{note.body}</p>
+            <span className="mt-2 inline-block text-sm font-semibold underline underline-offset-4">View notes</span>
+          </Link>}
+          {recentJobs.length > 0 && (recentJobs.length > 1 || agenda.live.length > 0 || prep.length > 0 || kind) && <section className="rounded-lg border bg-card p-5">
+            <h2 className="folio-section mb-3">Recently saved</h2>
+            {recentJobs.map(job => <Link key={job.id} href={`/jobs/${job.id}?from=agenda`} className="-mx-2 block rounded-md px-2 py-2.5 text-sm hover:bg-muted hover:underline pointer-coarse:min-h-11">
+              <strong><bdi>{job.company}</bdi></strong> · <bdi>{job.title}</bdi>{job.location && <span className="folio-meta block"><bdi>{job.location}</bdi></span>}
+            </Link>)}
+            {prep.length > 0 && <details className="border-t pt-2 text-sm">
+              <summary className="py-1">Optional preparation · {prep.length} with analysis</summary>
+              <p className="folio-meta mb-2">Interview prep needs a saved analysis. Open a job to review optional AI tools.</p>
+              {prep.map(job => <Link key={job.id} className="block py-1 underline" href={`/jobs/${job.id}?from=agenda#guidance`}>{job.company} · {job.title}</Link>)}
+            </details>}
+          </section>}
+        </aside>
+      </div>
+    </>
   );
 }

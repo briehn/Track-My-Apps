@@ -1,0 +1,150 @@
+/* One link and one menu per role, including when a table URL reflows. */
+.cards, .table tbody {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+  gap: 12px;
+}
+.table {
+  display: block;
+  width: 100%;
+}
+.table thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.card, .record {
+  position: relative;
+  min-width: 0;
+}
+.record {
+  --action-size: 36px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto var(--action-size);
+  grid-template-rows: minmax(var(--action-size), auto) auto 1fr auto;
+  gap: 2px 8px;
+  padding: 10px 14px 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: 0.875rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+}
+.card .record {
+  height: 100%;
+  cursor: pointer;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.card .actions {
+  position: absolute;
+  top: 11px;
+  right: 15px;
+}
+.card .stage { max-width: 8rem; }
+.card .role bdi, .rowLink { font-weight: 700; font-size: 0.9375rem; }
+.role { padding-block: 3px; }
+/* Stretch the one native link across the row. The menu stays in the next layer. */
+.rowLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: pointer;
+}
+.table .actions button { position: relative; z-index: 1; }
+.rowLink:focus-visible { outline: none; }
+.rowLink:focus-visible::after { outline: 3px solid var(--ring); outline-offset: -3px; }
+@media (hover: hover) {
+  .card .record:hover { border-color: var(--input); }
+  .record:hover .role bdi { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (pointer: coarse) {
+  .record { --action-size: 44px; }
+}
+.record > * { display: block; min-width: 0; }
+.record :is(a, button) { scroll-margin-block: 3.5rem; }
+.company { grid-area: 1/1; align-self: center; }
+.role { grid-area: 2/1/3/-1; }
+.record:focus-within { border-color: var(--input); }
+.location { grid-area: 3/1/4/-1; color: var(--muted-foreground); }
+.stage { grid-area: 1/2; align-self: center; justify-self: end; }
+.reminder, .deadline { grid-area: 4/1/5/-1; }
+.record:has(.deadline) .reminder { margin-right: 51%; }
+.reminder + .deadline { margin-left: 51%; }
+.actions { grid-area: 1/3; align-self: center; }
+.reminder, .deadline, .caption {
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
+.caption { display: block; color: var(--muted-foreground); margin: 5px 0 2px; }
+@media (max-width: 364px) {
+  .record { padding-inline: 10px; column-gap: 5px; }
+  .card .actions { right: 11px; }
+  .mark { display: none; }
+}
+@media (max-width: 855px) {
+  .table .record:has(.deadline .missing) .reminder,
+  .table .record:has(.reminder .missing) .deadline { margin-inline: 0; }
+  .table .record :is(.reminder,.deadline,.location):has(.missing) { display: none; }
+}
+@media (min-width: 856px) {
+  .table {
+    display: table;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+  }
+  .table thead {
+    display: table-header-group;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    overflow: visible;
+  }
+  .table th, .table td { padding: 3px clamp(4px, 0.65vw, 10px); }
+  .table th {
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-weight: 650;
+    font-size: 0.8125rem;
+    padding-block: 8px;
+    text-align: left;
+  }
+  .table th:nth-child(1) { width: 17%; border-top-left-radius: var(--radius-lg); }
+  .table th:nth-child(2) { width: 25%; }
+  .table th:nth-child(3) { width: 14%; }
+  .table th:nth-child(4) { width: 17%; }
+  .table th:nth-child(5) { width: 11%; }
+  .table th:nth-child(6) { width: 16%; }
+  .table th:nth-child(7) { width: 48px; border-top-right-radius: var(--radius-lg); }
+  .table th:nth-child(5), .table th:nth-child(6), .table .reminder, .table .deadline { text-align: end; }
+  .table tbody { display: table-row-group; }
+  .table .record { display: table-row; }
+  .table .record:is(:hover, :focus-within) { background: var(--muted); }
+  .table td { display: table-cell; border-top: 1px solid var(--border); vertical-align: middle; }
+  .table .actions { padding-inline: 2px; }
+  .table .location { color: var(--foreground); }
+  .table .caption { display: none; }
+  .table .role a { font-size: inherit; font-weight: 550; }
+  .table tr:last-child td:first-child { border-bottom-left-radius: var(--radius-lg); }
+  .table tr:last-child td:last-child { border-bottom-right-radius: var(--radius-lg); }
+}
+@media (856px <= width <= 1080px) {
+  .table .mark { display: none; }
+  .table th, .table td { padding-inline: 4px; }
+}
+@media (856px <= width <= 960px) {
+  .table th:nth-child(2) { width: 24%; }
+  .table th:nth-child(3) { width: 16%; }
+  .table th:nth-child(6) { width: 15%; }
+}

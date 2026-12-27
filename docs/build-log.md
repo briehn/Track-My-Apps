@@ -1,10 +1,49 @@
 # Build Log
 
-This log tracks meaningful project progress by date.
-
-It should document what changed, why it mattered, and what the next step is. It is not meant to list every tiny code edit.
+These entries record what changed, what was verified and what was proposed at the time. Earlier next steps and phase numbers may be superseded. See [open work](roadmap.md) for current follow-ups.
 
 ---
+
+## 2026-12-26
+
+### Changes
+- Separated product commitments from open proposals and marked the original MVP decision as historical. Replaced the proposed folder tree and duplicate schema with links to the implementation and notes on ownership, imports, exports and AI usage.
+- Documented local setup, targeted testing and the isolated database required for quota integration tests.
+- Recorded the approved Folio direction and eight product policies. Completed modernization planning, including defect coverage, proposed data changes and a first end-to-end proof. That planning pass left application behavior and schema unchanged.
+- Corrected calendar-day storage, display, ordering and Upcoming selection. Added private draft reset, explicit clears, version checks, guarded retries and named confirmations for job, contact and note deletion.
+- Separated file transport and download scopes. Bound CSV and URL saves to reviewed content and added ImportReceipt for atomic replay protection and partial bulk recovery.
+- Verified synthetic authenticated Chromium flows, provider fixtures and disposable PostgreSQL 17 migration rehearsals on empty and populated databases. No production migration or publication.
+- Added the Folio fonts, theme tokens, shared controls and horizontal navigation. Replaced the pipeline and separate prompts with a dated agenda and linked stage totals.
+- Added independent reminder controls, confirmed reopening with current dates, visible pending filters and per-tab list return. Verified the combined workflow with synthetic PostgreSQL records and authenticated Chromium against a local optimized build.
+- Added guarded archive and restoration with explicit stage selection and a review of retained dates. Enabled separate applications after reviewing matching roles in CSV and URL imports. Exact URL matches stay locked.
+- Recorded analysis provenance, checked source revisions after generation and preserved temporary reports across tabs and disclosures. Verified mocked provider failures, shared allowances and manual recovery.
+- Rehearsed both nullable columns on empty and populated disposable PostgreSQL databases, including interruption, writer restrictions and recovery. Repeated the optimized daily workflow at both viewport sizes and in both themes.
+- Completed the Folio agenda, Jobs table and cards, Details, contacts, notes, reminder controls, archive review and manual forms. Verified list return and independent dates across twelve optimized browser scenarios.
+- Updated single and bulk URL review, CSV mapping and corrections, export scope, profile drafts, résumé comparisons and optional guidance. Expanded examples and manual searches across occupations.
+- Refreshed public identity, metadata, sign-in, recovery and portfolio images with synthetic data. Moved the existing proxy beside the app so the optimized build runs auth throttling. Verified a fresh page read after an interrupted agenda request.
+- Passed 494 tests including 41 disposable PostgreSQL integration tests, lint, TypeScript and an optimized build. Repeated the calendar, forms, import, profile, recovery, archive, replay and guidance checks in Chromium. No new schema changes or release.
+- Restricted session responses and diagnostics, corrected rate-limit fallback, bounded posting retrieval and strengthened spreadsheet and provider input handling. Updated affected dependencies and shared the session lookup within a render.
+- Accepted company and job titles across scripts, restored Export focus during downloads, corrected narrow layouts and page titles, and preserved the final extraction allowance state when a review closes.
+- Passed 512 tests including 45 database cases, lint, TypeScript and a clean optimized build. Repeated twelve end-to-end scenarios and sampled Chromium, Firefox and WebKit. Rehearsed all eleven migrations on disposable empty and populated databases, including interruption and recovery. No schema change or deployment.
+- Compared optimized lists with 100, 400 and 800 active jobs. The framework update removed the reproduced compression warning. Table actions no longer render twice. Large card lists remain slower than the historical version.
+- Restricted session responses to required fields, added explicit session cache protection, disabled provider SDK logging and bounded imported description traversal. Updated dependencies, isolated the build roots and reviewed the remaining advisory paths. No schema or receipt policy change.
+- Reused date and status elements per list render and deferred menu write state until first use. Repeated 100, 400 and 800 job comparisons with normal and slowed browsers.
+- Verified a clean optimized build, 472 ordinary tests, 517 with disposable PostgreSQL, lint, TypeScript, migration recovery and all twelve end-to-end proofs. Checked card focus and return in Chromium, Firefox and WebKit. WebKit default link traversal remains open. No release or production actions.
+- Reconciled Folio locally with the deployed authentication changes. Built a filtered source export, verified the migration ledger before and after the three additions and tested recovery with later edits intact. Repeated the 517-test suite and twelve browser proofs with synthetic data.
+- Verified throttling across two local processes with a simulated shared store. Repeated the 800-job comparison with five warm visits per condition. Local medians met the proposed budgets, with long tasks still present. WebKit also skipped ordinary links in a minimal keyboard test. No hosted deployment or production migration.
+- Rehearsed the eight-to-eleven upgrade on isolated Neon staging with synthetic records. Verified interrupted migrations on a separate branch, checked preserved edits and passed all 45 database cases. Exercised list reads and both exports from the local build through a restricted pooled connection.
+- Released the dependency updates separately on the eight-migration line. Verified that the optimized build includes the authentication proxy and that a provider outage produces a generic warning. Both public hosts passed anonymous session and export checks.
+- Verified the protected Folio Preview against the isolated database and shared rate limiter. Checked two synthetic accounts, both export formats and a reviewed 500-row import. Warm card and table samples met the proposed median budgets through 800 jobs. First visits and long tasks still need attention.
+- Verified Google sign-in through the protected Preview with one test account. Checked the exact callback, cancellation and retry with a simulated provider response, and session privacy with two synthetic accounts. Rechecked reminders, restore, private profiles and CSV review in Chromium and sampled lists and navigation in Firefox and WebKit.
+
+- Qualified a separate release candidate pinned to Next.js 16.5.2. All 236 release inputs matched the protected upload. The clean build and 472 tests passed. The 45 database cases retain their earlier evidence against the unchanged schema and application code.
+- Restored an isolated hosted database to a recorded point, matched all 16 tables and reconciled a later edit. Verified stale edits across two protected builds, request boundaries, shared throttling, outage recovery and paired list and export requests.
+
+- Extended native Jobs links across each card and table row. Kept menus independent, preserved return focus and made the layout switch explicit. Linked the first undated job from Agenda and consolidated the latest note into one target.
+- Simplified missing metadata, date controls, profile and import review. Added direct description editing, a manual resume path when extraction is unavailable and correction of failed URL batches. The optimized build, lint, types and 522 tests passed, including 45 database cases. Automated checks covered keyboard, pointer, emulated touch and protected Preview navigation.
+
+### Next Step
+- Verify Google routing on the latest protected build and retain the earlier live exchange evidence. Seek approval for a controlled pilot. Prove production writer isolation, restore the window backup separately and check the canonical sign-in and old clients before reopening. See [verification gaps](roadmap.md#verification-gaps).
 
 ## 2026-09-03
 
@@ -367,8 +406,7 @@ It should document what changed, why it mattered, and what the next step is. It 
 ## 2026-05-18
 
 ### Changes
-- Strengthened `AGENTS.md` with new UI/state, URL-state, and React event-handling guardrails after the recent `/jobs` filter-toolbar issues.
-- Added explicit guidance to keep trigger controls stable, separate draft vs applied filter state, reset visible UI on clear actions, and capture event values before state updates.
+- Documented lessons from the `/jobs` filter-toolbar issues. Keep triggers stable, distinguish draft and applied filters, reset visible inputs on clear and capture event values before state updates.
 - Refreshed `docs/roadmap.md` to reflect the current implemented state after Interview Prep, multi-select jobs filtering, and other post-MVP shipped work.
 - Marked Phase 19 and Phase 21 as implemented, kept import/export and testing/reliability future work, and added new future phases for guidance, tailoring, and analytics.
 - Clarified the product direction to stay focused on what happens after a user finds a job rather than turning Track My Apps into a job board.

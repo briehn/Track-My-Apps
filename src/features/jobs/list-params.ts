@@ -23,8 +23,8 @@ type SearchParamValue = string | string[] | undefined;
 
 export type JobsSearchParamsInput = Record<string, SearchParamValue>;
 
-const REMOTE_TYPES: readonly RemoteType[] = ["ONSITE", "HYBRID", "REMOTE"];
-const EMPLOYMENT_TYPES: readonly EmploymentType[] = [
+export const REMOTE_TYPES: readonly RemoteType[] = ["ONSITE", "HYBRID", "REMOTE"];
+export const EMPLOYMENT_TYPES: readonly EmploymentType[] = [
   "FULL_TIME",
   "PART_TIME",
   "CONTRACT",
@@ -147,7 +147,7 @@ export function normalizeJobsSearchParams(
   return {
     view,
     q,
-    statuses,
+    statuses: view === "archived" ? [] : statuses.filter(value => value !== "ARCHIVED"),
     remoteTypes,
     employmentTypes,
     sort,

@@ -24,6 +24,20 @@ function fixtureFetcher(html: string) {
 }
 
 describe("importJsonLdJob", () => {
+  it.each([
+    ["2027-01-14T23:30:00-0500", "2027-01-15", "UTC_DEADLINE"],
+    ["2027-01-14T23:30:00", "2027-01-14", "UTC_DEADLINE"],
+    ["2027-02-29T23:30:00Z", null, "INVALID_APPLICATION_DEADLINE"],
+  ] as const)("reviews the normalized deadline from %s", async (value, day, code) => {
+    const html = `<script type="application/ld+json">{"@type":"JobPosting","title":"Architect","validThrough":"${value}"}</script>`;
+    const result = await importJsonLdJob(getJsonLdSource(), fixtureFetcher(html));
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.seed.deadline).toEqual(day ? new Date(day) : undefined);
+    expect(result.warnings[0].code).toBe(code);
+    if (day) expect(result.warnings[0].message).toContain(`${value} → ${day}`);
+  });
+
   it("normalizes a JobPosting fixture into a validated review seed", async () => {
     const result = await importJsonLdJob(getJsonLdSource(), fixtureFetcher(await loadFixture()));
 

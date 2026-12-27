@@ -1,52 +1,40 @@
-import { LinkButton } from "@/components/ui/link-button";
+import { getAiAvailability } from "@/features/ai-usage/availability";
+import { issueDraft } from "@/lib/writes";
 import { requireUser } from "@/features/auth/require-user";
 import { ProfileForm } from "@/features/profiles/components/profile-form";
 import { getProfileForCurrentUser } from "@/features/profiles/queries";
 
-const dateFormatter = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
+import { formatInstant } from "@/lib/calendar";
+import { getCalendar } from "@/server/calendar";
+
+export const metadata = { title: "Profile | Track My Apps" };
 
 export default async function ProfilePage() {
   const user = await requireUser();
-  const profile = await getProfileForCurrentUser();
+  const [profile, availability] = await Promise.all([getProfileForCurrentUser(), getAiAvailability()]);
+  const { zone } = await getCalendar();
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-slate-950 dark:text-slate-100">Profile</h1>
-        <p className="mt-1 max-w-2xl text-sm text-slate-600">
-          Manage your career profile, resume context, and AI suggestions.
-        </p>
-      </div>
-
-      {!profile ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-700 dark:bg-slate-900/70 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              Start building your profile.
-            </p>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              Fill in what you have now and refine it as your search evolves.
-            </p>
-          </div>
-          <LinkButton href="#career-profile-form" variant="secondary">
-            Start building profile
-          </LinkButton>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 id="career-profile-form-title" className="folio-title">Profile</h1>
+          <p className="mt-1 text-muted-foreground">
+            {profile ? "Update your preferences and experience." : "Start with a target role or a few skills."} All fields are optional.
+          </p>
         </div>
-      ) : null}
-
-      <h2 id="career-profile-form-title" className="sr-only">
-        Career profile workspace
-      </h2>
+        <a href="#resume-tools" className="inline-flex min-h-9 items-center text-sm font-semibold text-accent-foreground underline underline-offset-4 hover:text-foreground">
+          {availability.available ? "Import from a resume" : "Resume options"}
+        </a>
+      </header>
 
       <ProfileForm
-        key={profile?.updatedAt.toISOString() ?? "new-profile"}
+        key={user.id}
+        availability={availability}
+        draftToken={issueDraft(user.id, "profile")}
         viewerName={user.name ?? null}
         lastUpdatedLabel={
-          profile ? dateFormatter.format(profile.updatedAt) : "No profile saved yet"
+          profile ? formatInstant(profile.updatedAt, zone) : "No profile saved yet"
         }
         profile={profile}
       />

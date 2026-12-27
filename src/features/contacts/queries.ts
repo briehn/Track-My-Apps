@@ -1,4 +1,5 @@
 import { requireUser } from "@/features/auth/require-user";
+import { soonest } from "@/lib/calendar";
 import { prisma } from "@/server/db/prisma";
 
 export function getJobContactScope(userId: string, jobId: string) {
@@ -14,9 +15,8 @@ export function getJobContactScope(userId: string, jobId: string) {
 export async function getJobContactsForCurrentUser(jobId: string) {
   const user = await requireUser();
 
-  return prisma.jobContact.findMany({
+  const contacts = await prisma.jobContact.findMany({
     where: getJobContactScope(user.id, jobId),
-    orderBy: [{ followUpAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }],
     select: {
       id: true,
       name: true,
@@ -34,6 +34,7 @@ export async function getJobContactsForCurrentUser(jobId: string) {
       updatedAt: true,
     },
   });
+  return contacts.sort(soonest("followUpAt"));
 }
 
 export type JobContact = Awaited<

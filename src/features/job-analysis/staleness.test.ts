@@ -1,33 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { analysisFreshness, descriptionHash, normalizeDescription } from "./staleness";
 
-import { isJobAnalysisStale } from "@/features/job-analysis/staleness";
-
-describe("isJobAnalysisStale", () => {
-  it("returns false when no analysis timestamp exists", () => {
-    expect(isJobAnalysisStale(new Date("2026-06-02T12:00:00.000Z"), null)).toBe(false);
+describe("analysis provenance", () => {
+  const source = descriptionHash("First\n\nSecond");
+  it("compares exactly the text used for generation", () => {
+    const equivalent = "  First \t\r\n\r\n\r\nSecond\t";
+    expect(normalizeDescription(equivalent)).toBe("First\n\nSecond");
+    expect(source).toMatch(/^v1:[a-f0-9]{64}$/);
+    expect(analysisFreshness("First\nSecond", source)).toBe("stale");
+    expect(analysisFreshness(null, source)).toBe("stale");
+    expect(analysisFreshness(equivalent, source)).toBe("current");
   });
 
-  it("returns true when the job is newer than the saved analysis", () => {
-    expect(
-      isJobAnalysisStale(
-        new Date("2026-06-02T12:00:01.000Z"),
-        new Date("2026-06-02T12:00:00.000Z"),
-      ),
-    ).toBe(true);
-  });
-
-  it("returns false when the saved analysis is newer than the job", () => {
-    expect(
-      isJobAnalysisStale(
-        new Date("2026-06-02T12:00:00.000Z"),
-        new Date("2026-06-02T12:00:01.000Z"),
-      ),
-    ).toBe(false);
-  });
-
-  it("returns false when both timestamps are equal", () => {
-    const timestamp = new Date("2026-06-02T12:00:00.000Z");
-
-    expect(isJobAnalysisStale(timestamp, timestamp)).toBe(false);
+  it.each([null, "v1:", source.replace("v1:", "v2:")])("never infers missing or unsupported provenance", hash => {
+    expect(analysisFreshness("First\n\nSecond", hash)).toBe("unknown");
   });
 });

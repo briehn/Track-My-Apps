@@ -5,24 +5,22 @@ import type { EmploymentType, ExperienceRange, RemoteType } from "@prisma/client
 import { requireUser } from "@/features/auth/require-user";
 import {
   AiUsageFeature,
-  completeAiUsageReservation,
-  releaseAiUsageReservation,
-  reserveAiUsage,
 } from "@/features/ai-usage/quota";
 import {
   analyzeProfileJobMatchWithOpenAI,
-  JobMatchServiceError,
 } from "@/features/job-match/service";
 import {
   analyzeJobMatchSchema,
   mergeJobMatchWarnings,
   type JobMatchReport,
 } from "@/features/job-match/schemas";
+import { generate, changedSource, type GenerationState } from "@/features/ai-usage/generate";
+import { checkGuidance } from "@/features/job-analysis/check-guidance";
+import { guidanceRevision } from "@/features/job-analysis/revision";
+import { analysisFreshness } from "@/features/job-analysis/staleness";
 import { prisma } from "@/server/db/prisma";
 
-export type AnalyzeJobMatchActionState = {
-  canRetry?: boolean;
-  formError?: string;
+export type AnalyzeJobMatchActionState = GenerationState & {
   report?: JobMatchReport;
 };
 
@@ -49,12 +47,6 @@ type JobForJobMatch = {
   id: string;
   remoteType: RemoteType | null;
   title: string;
-};
-
-type PersistenceErrorDiagnostics = {
-  code: string | null;
-  message: string | null;
-  name: string | null;
 };
 
 function normalizeNullableText(value: string | null) {
@@ -84,25 +76,6 @@ function normalizeStringList(values: string[]) {
   }
 
   return normalizedValues;
-}
-
-function getPersistenceErrorDiagnostics(error: unknown): PersistenceErrorDiagnostics {
-  if (!error || typeof error !== "object") {
-    return {
-      code: null,
-      message: null,
-      name: null,
-    };
-  }
-
-  return {
-    code: "code" in error && typeof error.code === "string" ? error.code : null,
-    message:
-      "message" in error && typeof error.message === "string"
-        ? error.message
-        : null,
-    name: "name" in error && typeof error.name === "string" ? error.name : null,
-  };
 }
 
 function getDeterministicWarnings(
@@ -160,7 +133,6 @@ export async function analyzeJobMatch(
 
   if (!parsedInput.success) {
     return {
-      canRetry: false,
       formError: "This job could not be matched.",
     };
   }
@@ -173,12 +145,16 @@ export async function analyzeJobMatch(
       },
       select: {
         id: true,
+        description: true,
         company: true,
         title: true,
         remoteType: true,
         employmentType: true,
         analysis: {
           select: {
+            id: true,
+            updatedAt: true,
+            sourceDescriptionHash: true,
             summary: true,
             requiredSkills: true,
             preferredSkills: true,
@@ -194,6 +170,8 @@ export async function analyzeJobMatch(
         userId: user.id,
       },
       select: {
+        id: true,
+        updatedAt: true,
         targetTitle: true,
         yearsOfExperience: true,
         skills: true,
@@ -206,35 +184,25 @@ export async function analyzeJobMatch(
 
   if (!job) {
     return {
-      canRetry: false,
       formError: "This job could not be found.",
     };
   }
 
   if (!job.analysis) {
     return {
-      canRetry: false,
       formError: "Analyze this job description first.",
     };
   }
 
   if (!profile) {
     return {
-      canRetry: false,
-      formError: "Complete your profile first.",
+      formError: "Save a profile first. A partial profile is enough.",
     };
   }
 
-  const reservation = await reserveAiUsage(user.id, AiUsageFeature.JOB_MATCH);
-  if (reservation.status === "rejected") {
-    return {
-      canRetry: false,
-      formError:
-        reservation.reason === "CONCURRENCY_LIMIT"
-          ? "Another AI request is already processing. Try again shortly."
-          : "You have reached today's profile comparison limit. Try again tomorrow.",
-    };
-  }
+  const revision = guidanceRevision(user.id, job, profile);
+  if (formData.get("revision") !== revision) return changedSource;
+  const freshness = analysisFreshness(job.description, job.analysis.sourceDescriptionHash);
 
   const normalizedProfile: ProfileForJobMatch = {
     targetTitle: normalizeNullableText(profile.targetTitle),
@@ -266,7 +234,10 @@ export async function analyzeJobMatch(
     normalizedJob,
   );
 
-  try {
+  if (freshness === "unknown") deterministicWarnings.unshift("The original description for this analysis is unknown.");
+  if (freshness === "stale") deterministicWarnings.unshift("The saved analysis uses an earlier job description.");
+
+  const result = await generate(user.id, AiUsageFeature.JOB_MATCH, "profile comparison", async () => {
     const report = await analyzeProfileJobMatchWithOpenAI({
       profile: normalizedProfile,
       job: {
@@ -278,107 +249,9 @@ export async function analyzeJobMatch(
       analysis: normalizedJob.analysis,
     });
 
-    try {
-      await completeAiUsageReservation(reservation.reservationId);
-    } catch {
-      console.error("Job match usage completion failed", {
-        jobId: normalizedJob.id,
-        userId: user.id,
-      });
-      return {
-        canRetry: true,
-        formError: "The AI comparison completed, but finalizing it failed. Please try again shortly.",
-      };
-    }
-
-    if (process.env.NODE_ENV === "production") {
-      try {
-        await prisma.jobMatchRun.create({
-          data: {
-            jobId: normalizedJob.id,
-            userId: user.id,
-          },
-        });
-      } catch (error) {
-        const persistenceErrorDiagnostics = getPersistenceErrorDiagnostics(error);
-
-        console.error("Job match usage tracking save failed", {
-          jobId: normalizedJob.id,
-          userId: user.id,
-          code: persistenceErrorDiagnostics.code,
-          name: persistenceErrorDiagnostics.name,
-          message: persistenceErrorDiagnostics.message,
-        });
-
-        return {
-          canRetry: true,
-          formError:
-            "The comparison completed, but saving usage tracking failed. Please try again in a moment.",
-        };
-      }
-    }
-
-    return {
-      canRetry: true,
-      report: mergeJobMatchWarnings(report, deterministicWarnings),
-    };
-  } catch (error) {
-    await releaseAiUsageReservation(reservation.reservationId);
-    if (error instanceof JobMatchServiceError) {
-      console.error("Job match action failed", {
-        code: error.code,
-        jobId: normalizedJob.id,
-        userId: user.id,
-        status: error.details?.status ?? null,
-        providerCode: error.details?.code ?? null,
-        providerName: error.details?.name ?? null,
-        providerRequestId: error.details?.requestId ?? null,
-      });
-
-      switch (error.code) {
-        case "NOT_CONFIGURED":
-          return {
-            canRetry: false,
-            formError: "AI job matching is not configured right now.",
-          };
-        case "MALFORMED_OUTPUT":
-          return {
-            canRetry: true,
-            formError: "The AI match report could not be validated. Try again.",
-          };
-        case "TIMEOUT":
-          return {
-            canRetry: true,
-            formError: "The AI match analysis took too long. Please try again.",
-          };
-        case "RATE_LIMITED":
-          return {
-            canRetry: true,
-            formError: "OpenAI is rate-limiting requests right now. Please try again in a few minutes.",
-          };
-        case "QUOTA_EXCEEDED":
-          return {
-            canRetry: false,
-            formError: "AI job matching is temporarily unavailable due to provider quota limits. Please try again later.",
-          };
-        case "UNAVAILABLE":
-        case "PROVIDER_FAILURE":
-        default:
-          return {
-            canRetry: true,
-            formError: "There was an issue comparing your profile to this job. Please try again later.",
-          };
-      }
-    }
-
-    console.error("Job match action failed with unexpected provider error", {
-      jobId: normalizedJob.id,
-      userId: user.id,
-    });
-
-    return {
-      canRetry: true,
-      formError: "There was an issue comparing your profile to this job. Please try again later.",
-    };
-  }
+    return mergeJobMatchWarnings(report, deterministicWarnings);
+  });
+  if (!("value" in result)) return result;
+  const failure = await checkGuidance(user.id, job.id, revision);
+  return failure ?? { report: result.value, exhausted: result.exhausted };
 }

@@ -46,7 +46,7 @@ describe("job contact schemas", () => {
 
   it("keeps edit and delete requests tied to a job and specific contact", () => {
     expect(updateJobContactSchema.safeParse({ ...validContact, contactId: "contact_123", name: "Updated Casey" }).success).toBe(true);
-    expect(deleteJobContactSchema.safeParse({ jobId: "job_123", contactId: "contact_123" }).success).toBe(true);
+    expect(deleteJobContactSchema.safeParse({ jobId: "job_123", contactId: "contact_123", confirmDelete: "on" }).success).toBe(true);
     expect(updateOutreachStatusSchema.safeParse({ jobId: "job_123", contactId: "contact_123", outreachStatus: "RESPONDED" }).success).toBe(true);
   });
 });

@@ -128,6 +128,6 @@ export function mergeJobMatchWarnings(
 ): JobMatchReport {
   return normalizedJobMatchReportSchema.parse({
     ...report,
-    warnings: normalizeList([...report.warnings, ...additionalWarnings]),
+    warnings: normalizeList([...additionalWarnings, ...report.warnings]),
   });
 }

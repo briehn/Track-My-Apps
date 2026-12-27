@@ -1,68 +1,75 @@
-"use client";
-
-import { Button } from "@/components/ui/button";
 import {
   JOB_IMPORT_FIELDS,
   type JobImportColumn,
+  type JobImportField,
   type JobImportColumnMapping,
-} from "@/features/jobs/import-mapping";
-
-type JobImportMappingFormProps = {
-  action: (formData: FormData) => void;
-  columns: JobImportColumn[];
-  csvText: string;
-  isPending: boolean;
-  mapping?: JobImportColumnMapping;
-};
+} from "../import-mapping";
 
 export function JobImportMappingForm({
-  action,
   columns,
-  csvText,
-  isPending,
   mapping,
-}: JobImportMappingFormProps) {
+  change,
+}: {
+  columns: JobImportColumn[];
+  mapping: JobImportColumnMapping;
+  change: (field: JobImportField, key: string) => void;
+}) {
+  const used = new Set(Object.values(mapping));
+  const ignored = columns.filter(({ key }) => !used.has(key));
+  const main = (field: JobImportField) =>
+    ["company", "title", "deadline", "followUpDate"].includes(field);
+  const other = JOB_IMPORT_FIELDS.filter(({ field }) => !main(field));
+  function renderField({ field, label, required }: (typeof JOB_IMPORT_FIELDS)[number]) {
+    const missing = required && !mapping[field];
+    return (
+      <label className="block min-w-0 text-sm font-semibold" key={field}>
+        {field === "followUpDate" ? "Job reminder" : field === "deadline" ? "Deadline" : label}
+        {required && <span className="folio-meta"> (required)</span>}
+        <select
+          className="folio-field mt-1 font-medium"
+          name={"mapping:" + field}
+          aria-invalid={missing || undefined}
+          aria-describedby={missing ? field + "-mapping-error" : undefined}
+          value={mapping[field] ?? ""}
+          onChange={(e) => change(field, e.currentTarget.value)}
+        >
+          <option value="">Ignore</option>
+          {columns.map(({ key, label }, i) => (
+            <option value={key} key={key}>
+              {i + 1} · {label}
+            </option>
+          ))}
+        </select>
+        {missing && (
+          <span className="text-destructive" id={field + "-mapping-error"}>
+            Choose a column to preview these jobs.
+          </span>
+        )}
+      </label>
+    );
+  }
   return (
-    <form action={action} className="space-y-4 rounded-md border border-slate-200 bg-white p-5">
-      <div className="space-y-1">
-        <h2 className="text-base font-semibold text-slate-950">2. Map columns</h2>
-        <p className="text-sm text-slate-600">
-          Confirm how your CSV columns should map into Track My Apps, then refresh the server-side preview.
-        </p>
+    <fieldset className="min-w-0">
+      <legend className="folio-section mb-3">Column mapping</legend>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3">
+        {JOB_IMPORT_FIELDS.filter(({ field }) => main(field)).map(renderField)}
       </div>
-
-      <input type="hidden" name="csvText" value={csvText} />
-
-      <div className="grid gap-4 md:grid-cols-2">
-        {JOB_IMPORT_FIELDS.map((fieldConfig) => (
-          <div key={fieldConfig.field}>
-            <label
-              htmlFor={`mapping:${fieldConfig.field}`}
-              className="text-sm font-medium text-slate-950"
-            >
-              {fieldConfig.label}
-              {fieldConfig.required ? " *" : ""}
-            </label>
-            <select
-              id={`mapping:${fieldConfig.field}`}
-              name={`mapping:${fieldConfig.field}`}
-              defaultValue={mapping?.[fieldConfig.field] ?? ""}
-              className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-            >
-              <option value="">Ignore this field</option>
-              {columns.map((column) => (
-                <option key={column.key} value={column.key}>
-                  {column.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        ))}
-      </div>
-
-      <Button type="submit" variant="secondary" disabled={isPending} className="w-full sm:w-auto">
-        {isPending ? "Refreshing preview..." : "Refresh preview"}
-      </Button>
-    </form>
+      <details className="mt-2">
+        <summary>More fields ({other.filter(({ field }) => mapping[field]).length} mapped)</summary>
+        <div className="grid gap-3 py-2">
+          {other.map(renderField)}
+        </div>
+      </details>
+      {!!ignored.length && (
+        <details>
+          <summary>Unused columns ({ignored.length})</summary>
+          <ul className="folio-meta space-y-1 pb-2">
+            {columns.map(({ key, label }, i) =>
+              !used.has(key) && <li key={key}>{i + 1} · <bdi>{label}</bdi></li>,
+            )}
+          </ul>
+        </details>
+      )}
+    </fieldset>
   );
 }

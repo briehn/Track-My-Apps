@@ -113,6 +113,6 @@ export function mergeInterviewPrepWarnings(
 ): InterviewPrepReport {
   return normalizedInterviewPrepReportSchema.parse({
     ...report,
-    warnings: normalizeList([...report.warnings, ...additionalWarnings]),
+    warnings: normalizeList([...additionalWarnings, ...report.warnings]),
   });
 }

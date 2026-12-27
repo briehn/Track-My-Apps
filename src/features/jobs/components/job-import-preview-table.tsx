@@ -1,110 +1,125 @@
-﻿import type { JobImportPreviewResult } from "@/features/jobs/import-validation";
-
-type JobImportPreviewTableProps = {
-  preview: JobImportPreviewResult;
-};
-
-const outcomeLabels: Record<
-  JobImportPreviewResult["rows"][number]["outcome"],
-  string
-> = {
-  valid: "Valid",
-  invalid: "Invalid",
-  duplicate: "Likely duplicate",
-};
-
-const outcomeClasses: Record<
-  JobImportPreviewResult["rows"][number]["outcome"],
-  string
-> = {
-  valid: "bg-emerald-100 text-emerald-800",
-  invalid: "bg-red-100 text-red-800",
-  duplicate: "bg-amber-100 text-amber-800",
-};
+import { useState } from "react";
+import { dayKey } from "@/lib/calendar";
+import { Button } from "@/components/ui/button";
+import {
+  JOB_IMPORT_FIELDS,
+  type JobImportColumnMapping,
+  type JobImportField,
+} from "../import-mapping";
+import type { JobImportPreviewResult, Corrections } from "../import-validation";
+import { ProposedFields, ReviewOutcome, RowEvidence } from "./row-evidence";
+import type { SeparateReview } from "./use-import-review";
+import styles from "./import-review.module.css";
 
 export function JobImportPreviewTable({
   preview,
-}: JobImportPreviewTableProps) {
+  separate,
+  stale,
+  excluded,
+  corrections,
+  toggle,
+  correct,
+  mapping,
+}: {
+  preview: JobImportPreviewResult;
+  separate: SeparateReview;
+  stale: boolean;
+  excluded: number[];
+  mapping: JobImportColumnMapping;
+  corrections: Corrections;
+  toggle: (line: number, include: boolean) => void;
+  correct: (line: number, field: JobImportField, value: string) => void;
+}) {
+  const [editing, setEditing] = useState<number>();
   return (
-    <div className="space-y-4 rounded-md border border-slate-200 bg-white p-5">
-      <div className="space-y-1">
-        <h2 className="text-base font-semibold text-slate-950">3. Review preview</h2>
-        <p className="text-sm text-slate-600">
-          Only valid, non-duplicate rows will be imported. Invalid rows and likely duplicates are skipped by default.
-        </p>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-            Valid rows
-          </p>
-          <p className="mt-1 text-2xl font-semibold text-slate-950">
-            {preview.validRowCount}
-          </p>
-        </div>
-        <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-            Invalid rows
-          </p>
-          <p className="mt-1 text-2xl font-semibold text-slate-950">
-            {preview.invalidRowCount}
-          </p>
-        </div>
-        <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-            Likely duplicates
-          </p>
-          <p className="mt-1 text-2xl font-semibold text-slate-950">
-            {preview.likelyDuplicateCount}
-          </p>
-        </div>
-      </div>
-
-      <div className="overflow-x-auto rounded-md border border-slate-200">
-        <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="px-3 py-2 text-left font-medium text-slate-700">Row</th>
-              <th className="px-3 py-2 text-left font-medium text-slate-700">Company</th>
-              <th className="px-3 py-2 text-left font-medium text-slate-700">Title</th>
-              <th className="px-3 py-2 text-left font-medium text-slate-700">Status</th>
-              <th className="px-3 py-2 text-left font-medium text-slate-700">Outcome</th>
-              <th className="px-3 py-2 text-left font-medium text-slate-700">Issues</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 bg-white">
-            {preview.rows.map((row) => (
-              <tr key={row.rowNumber}>
-                <td className="px-3 py-2 align-top text-slate-700">{row.rowNumber}</td>
-                <td className="px-3 py-2 align-top text-slate-700">
-                  {row.fieldValues.company || "Not provided"}
-                </td>
-                <td className="px-3 py-2 align-top text-slate-700">
-                  {row.fieldValues.title || "Not provided"}
-                </td>
-                <td className="px-3 py-2 align-top text-slate-700">
-                  {row.fieldValues.status || "Saved"}
-                </td>
-                <td className="px-3 py-2 align-top">
-                  <span
-                    className={[
-                      "inline-flex rounded-full px-2 py-1 text-xs font-medium",
-                      outcomeClasses[row.outcome],
-                    ].join(" ")}
-                  >
-                    {outcomeLabels[row.outcome]}
-                  </span>
-                </td>
-                <td className="px-3 py-2 align-top text-slate-700">
-                  {row.errors.length > 0 ? row.errors.join(" ") : row.duplicateReason ?? "Ready to import."}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <section aria-label="Review jobs" className="space-y-3">
+      {preview.rows.map((row) => {
+        const n = row.rowNumber;
+        return (
+          <article className={styles.row} key={n} tabIndex={-1} id={"line-" + n}>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3">
+              <h2>
+                <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm font-semibold pointer-coarse:min-h-11">
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0"
+                    checked={!excluded.includes(n)}
+                    onChange={(e) => toggle(n, e.currentTarget.checked)}
+                  />
+                  Include line {n} if eligible
+                </label>
+              </h2>
+              <ReviewOutcome row={row} stale={stale} />
+            </div>
+            {!row.job && (
+              <p className="folio-section mb-2">
+                <bdi>{row.fieldValues?.company || "Missing company"}</bdi> ·{" "}
+                <bdi>{row.fieldValues?.title || "Missing title"}</bdi>
+              </p>
+            )}
+            <div id={"evidence-" + n}>
+              <RowEvidence row={row} separate={separate} showFields={false} />
+            </div>
+            {(["deadline", "followUpDate"] as const).map((field) => {
+              const value = row.fieldValues?.[field];
+              const date = field === "deadline" ? row.job?.deadline : row.job?.followUpAt;
+              return value && date && value !== dayKey(date) ? (
+                <p className="text-sm" key={field}>
+                  {field === "deadline" ? "Deadline" : "Job reminder"} · {value} → {dayKey(date)}
+                </p>
+              ) : null;
+            })}
+            <div className="mt-1 flex flex-wrap items-center gap-x-5">
+              {row.job && <ProposedFields job={row.job} />}
+              <Button
+                variant="link"
+                size="sm"
+                className="px-0"
+                type="button"
+                aria-expanded={editing === n}
+                onClick={() => setEditing(editing === n ? undefined : n)}
+              >
+                Correct line {n}
+              </Button>
+              {corrections[n] && Object.keys(corrections[n]).length > 0 && (
+                <span className="folio-meta">{stale ? "Edited · Refresh to check" : "Corrections included"}</span>
+              )}
+              {stale && (editing === n || corrections[n] || separate.choices[n]) && (
+                <a href="#review-actions" className="ml-auto py-2 text-sm font-semibold underline underline-offset-2 hover:text-accent-foreground">
+                  Review changes
+                </a>
+              )}
+            </div>
+            {editing === n && (
+              <fieldset
+                aria-invalid={!!row.errors.length && !stale}
+                aria-describedby={row.errors.length ? "evidence-" + n : undefined}
+                className="mt-3 grid min-w-0 gap-3 min-[961px]:grid-cols-2"
+              >
+                <legend className="sr-only">Corrections for line {n}</legend>
+                {JOB_IMPORT_FIELDS.filter((f) => mapping[f.field]).map(({ label, field }) => (
+                  <label className="min-w-0 text-sm font-semibold" key={field}>
+                    {field === "followUpDate" ? "Job reminder" : label}
+                    <textarea
+                      className="folio-field mt-1 font-normal"
+                      name={"correction-" + n + "-" + field}
+                      autoComplete="off"
+                      rows={field === "description" ? 5 : 1}
+                      value={corrections[n]?.[field] ?? row.fieldValues?.[field] ?? ""}
+                      onChange={(e) => correct(n, field, e.currentTarget.value)}
+                    />
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </article>
+        );
+      })}
+      {preview.rows.length > 3 && (
+        <a href="#review-actions" className="hidden py-2 text-sm font-semibold underline underline-offset-2 hover:text-accent-foreground min-[731px]:inline-block">
+          Return to review actions
+        </a>
+      )}
+    </section>
   );
 }
-

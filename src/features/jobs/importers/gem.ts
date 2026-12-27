@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fetchFixedApiJson } from "./fixed-api-json";
 
 import {
   getInferredCompanyWarning,
@@ -12,8 +13,6 @@ import { inferImportedRemoteType } from "@/features/jobs/importers/work-mode";
 import { jobImportSeedSchema, type JobImportSeed } from "@/features/jobs/schemas";
 
 const GEM_API_ORIGIN = "https://api.gem.com";
-const GEM_MAX_RESPONSE_BYTES = 1_000_000;
-const GEM_REQUEST_TIMEOUT_MS = 10_000;
 
 const gemJobResponseSchema = z.object({
   absolute_url: z.unknown().optional(),
@@ -46,36 +45,7 @@ function getGemApiUrl(source: GemJobSource) {
 }
 
 async function fetchGemJson(url: URL): Promise<unknown> {
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(GEM_REQUEST_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Gem returned ${response.status}.`);
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.toLocaleLowerCase().includes("application/json")) {
-    throw new Error("Gem returned an unexpected response type.");
-  }
-
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > GEM_MAX_RESPONSE_BYTES) {
-    throw new Error("Gem returned a response that is too large.");
-  }
-
-  const responseBytes = new Uint8Array(await response.arrayBuffer());
-  if (responseBytes.byteLength > GEM_MAX_RESPONSE_BYTES) {
-    throw new Error("Gem returned a response that is too large.");
-  }
-
-  try {
-    return JSON.parse(new TextDecoder().decode(responseBytes));
-  } catch {
-    throw new Error("Gem returned malformed JSON.");
-  }
+  return (await fetchFixedApiJson(url)).json;
 }
 
 function getNonEmptyString(value: unknown) {

@@ -1,79 +1,76 @@
 "use client";
 
-import { useActionState, useRef } from "react";
+import { ContactStatusForm } from "./contact-status-form";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { ReminderControl } from "@/features/jobs/components/reminder-control";
+import { pauseReasons } from "@/features/jobs/dashboard-focus";
+import { isSafeExternalUrl } from "@/lib/url";
+import { ChildDeleteDialog } from "@/features/jobs/components/child-delete-dialog";
 import { ContactSheet } from "@/features/contacts/components/contact-sheet";
-import { deleteJobContact, updateOutreachStatus, type ContactActionState } from "@/features/contacts/actions";
-import { OUTREACH_STATUSES, jobContactTypeLabels, outreachStatusLabels } from "@/features/contacts/options";
+import { jobContactTypeLabels } from "@/features/contacts/options";
 import type { JobContact } from "@/features/contacts/queries";
+import { dayKey, formatDay } from "@/lib/calendar";
 
 type ContactsListProps = {
   jobId: string;
+  today: string;
+  status: import("@/features/jobs/status").ApplicationStatus;
+  parentUpdatedAt: Date;
   company: string;
   contacts: JobContact[];
 };
 
-const dateFormatter = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
-
-function formatDate(date: Date | null) {
-  return date ? dateFormatter.format(date) : null;
-}
-
-function ContactStatusForm({ jobId, contact }: { jobId: string; contact: JobContact }) {
-  const formRef = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ContactActionState, FormData>(updateOutreachStatus, {});
-
+export function ContactsList({ today, status, jobId, company, contacts, parentUpdatedAt }: ContactsListProps) {
   return (
-    <form ref={formRef} action={formAction} className="flex items-center gap-2">
-      <input type="hidden" name="jobId" value={jobId} />
-      <input type="hidden" name="contactId" value={contact.id} />
-      <label htmlFor={`contact-${contact.id}-status`} className="sr-only">Outreach status for {contact.name}</label>
-      <select id={`contact-${contact.id}-status`} name="outreachStatus" defaultValue={contact.outreachStatus} disabled={isPending} onChange={() => formRef.current?.requestSubmit()} className="h-8 max-w-40 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-950 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:focus:ring-slate-700">
-        {OUTREACH_STATUSES.map((status) => <option key={status} value={status}>{outreachStatusLabels[status]}</option>)}
-      </select>
-      {state.formError ? <p className="text-xs text-red-600" role="alert">{state.formError}</p> : null}
-    </form>
-  );
-}
-
-function DeleteContactForm({ jobId, contactId }: { jobId: string; contactId: string }) {
-  const [state, formAction, isPending] = useActionState<ContactActionState, FormData>(deleteJobContact, {});
-
-  return (
-    <form action={formAction} className="space-y-1">
-      <input type="hidden" name="jobId" value={jobId} />
-      <input type="hidden" name="contactId" value={contactId} />
-      <Button type="submit" variant="ghost" size="xs" disabled={isPending} className="text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40">{isPending ? "Deleting..." : "Delete"}</Button>
-      {state.formError ? <p className="text-xs text-red-600" role="alert">{state.formError}</p> : null}
-    </form>
-  );
-}
-
-export function ContactsList({ jobId, company, contacts }: ContactsListProps) {
-  return (
-    <div className="divide-y divide-slate-200/80 border-y border-slate-200/80 dark:divide-slate-800 dark:border-slate-800">
+    <div className="divide-y">
       {contacts.map((contact) => {
-        const followUpLabel = formatDate(contact.followUpAt);
-
+        const type = jobContactTypeLabels[contact.contactType];
+        const distinctType = contact.title && !type.toLowerCase().split(" / ").includes(contact.title.toLowerCase());
+        const profile = contact.profileUrl && isSafeExternalUrl(contact.profileUrl) && contact.profileUrl;
         return (
-          <article key={contact.id} className="py-3 first:pt-0 last:pb-0">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-medium text-slate-950 dark:text-slate-100">{contact.name}</h3>
-                  <Badge variant="neutral">{jobContactTypeLabels[contact.contactType]}</Badge>
+          <article id={`contact-${contact.id}`} tabIndex={-1} key={contact.id}
+            aria-labelledby={`person-${contact.id}`}
+            data-day={contact.followUpAt ? dayKey(contact.followUpAt) : ""}
+            data-dated={!!contact.followUpAt} className="space-y-3 py-4 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-auto items-start gap-3">
+                <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-sm font-bold">
+                  {contact.name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <h3 id={`person-${contact.id}`} className="font-bold"><bdi>{contact.name}</bdi></h3>
+                  <p className="text-sm text-muted-foreground">
+                    <bdi>{contact.title || type}</bdi>
+                    {contact.company && contact.company !== company && <> · <bdi>{contact.company}</bdi></>}
+                    {distinctType && <> · {type}</>}
+                  </p>
+                  {contact.lastContactedAt && <p className="folio-meta mt-1">Last contacted {formatDay(contact.lastContactedAt)}</p>}
                 </div>
-                <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-400">{[contact.title, contact.company].filter(Boolean).join(" · ") || "Role not added"}</p>
-                {followUpLabel ? <p className="mt-1 text-sm font-medium text-amber-800 dark:text-amber-300">Follow up {followUpLabel}</p> : null}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <ContactStatusForm jobId={jobId} contact={contact} />
-                <ContactSheet jobId={jobId} company={company} contact={contact} />
-                <DeleteContactForm jobId={jobId} contactId={contact.id} />
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                <ContactStatusForm parentUpdatedAt={parentUpdatedAt} jobId={jobId} contact={contact} />
+                <div className="flex items-center gap-1">
+                  <ContactSheet status={status} parentUpdatedAt={parentUpdatedAt} jobId={jobId} company={company} contact={contact} />
+                  <ChildDeleteDialog kind="contact" label={contact.name} jobId={jobId} id={contact.id}
+                    updatedAt={contact.updatedAt} parentUpdatedAt={parentUpdatedAt} />
+                </div>
               </div>
             </div>
+            <ReminderControl jobId={jobId} updatedAt={contact.updatedAt} today={today}
+              label={contact.name} date={contact.followUpAt} contact={{ id: contact.id, parentUpdatedAt }}
+              reasons={pauseReasons(status, contact.outreachStatus === "CLOSED")} />
+            {(contact.email || profile || contact.relevanceNotes || contact.notes) && (
+              <details className="text-sm">
+                <summary className="min-h-7 py-1 font-semibold text-accent-foreground hover:underline pointer-coarse:min-h-11">Contact details</summary>
+                <dl className="grid grid-cols-1 gap-3 pt-2">
+                  {contact.email && <div><dt className="folio-meta">Email</dt><dd><bdi>{contact.email}</bdi></dd></div>}
+                  {profile && <div><dt className="folio-meta">Profile</dt>
+                    <dd><a className="inline-block min-h-6 max-w-full break-all underline underline-offset-4 hover:text-accent-foreground" href={profile} target="_blank" rel="noreferrer"><bdi>{profile}</bdi> ↗</a></dd></div>}
+                  {contact.relevanceNotes && <div><dt className="folio-meta">Connection</dt><dd className="whitespace-pre-wrap" dir="auto">{contact.relevanceNotes}</dd></div>}
+                  {contact.notes && <div><dt className="folio-meta">Outreach notes</dt><dd className="whitespace-pre-wrap" dir="auto">{contact.notes}</dd></div>}
+                </dl>
+              </details>
+            )}
           </article>
         );
       })}

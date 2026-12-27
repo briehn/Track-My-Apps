@@ -1,3 +1,4 @@
+import { midnight } from "@/lib/calendar";
 import { sanitizeSpreadsheetCellText } from "@/features/jobs/spreadsheet-cell";
 
 type JobExportRow = {
@@ -45,6 +46,8 @@ function formatCsvScalar(value: string | number | null | undefined) {
 
   if (
     stringValue.includes(",") ||
+    stringValue.includes(";") ||
+    stringValue.includes("\t") ||
     stringValue.includes('"') ||
     stringValue.includes("\n") ||
     stringValue.includes("\r")
@@ -56,7 +59,7 @@ function formatCsvScalar(value: string | number | null | undefined) {
 }
 
 function formatDateForCsv(value: Date | null) {
-  return value ? value.toISOString() : "";
+  return value ? midnight(value).toISOString() : "";
 }
 
 export function buildJobsCsv(rows: JobExportRow[]) {

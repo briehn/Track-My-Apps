@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
-
+import type { ChangeEvent } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import type { ProfileDraft } from "../draft";
 import {
   locationPreferenceSuggestions,
   TARGET_TITLE_OPTIONS,
@@ -11,271 +11,172 @@ import {
   yearsOfExperienceLabels,
   YEARS_OF_EXPERIENCE_OPTIONS,
   workPreferenceOptions,
-} from "@/features/profiles/options";
-import { ProfileSelect } from "@/features/profiles/components/profile-select";
-import {
-  normalizeSkillsInput,
-  type ProfileFormFieldName,
-} from "@/features/profiles/schemas";
+} from "../options";
+import { normalizeSkillsInput, type ProfileFormFieldName } from "../schemas";
+import { ProfileSelect } from "./profile-select";
 
 export type ProfileFormFieldErrors = Partial<Record<ProfileFormFieldName, string[]>>;
 
-export type ProfileFormValues = {
-  targetTitleOption?: string;
-  targetTitleOther?: string;
-  locationPreference?: string;
-  workPreferences?: string[];
-  yearsOfExperience?: string;
-  skills?: string;
-  experienceSummary?: string;
-  resumeText?: string;
-  portfolioUrl?: string;
-  githubUrl?: string;
-  linkedinUrl?: string;
-};
-
 type ProfileFormFieldsProps = {
   errors?: ProfileFormFieldErrors;
-  defaultValues?: ProfileFormValues;
+  draft: ProfileDraft;
+  onEdit: (draft: ProfileDraft) => void;
 };
 
-function FieldError({ errors }: { errors?: string[] }) {
-  if (!errors?.length) {
-    return null;
+export function ProfileFormFields({ errors, draft, onEdit }: ProfileFormFieldsProps) {
+  const skills = normalizeSkillsInput(draft.skills);
+  function error(field: ProfileFormFieldName) {
+    return errors?.[field]?.[0] ? (
+      <p id={field + "-error"} className="mt-1 text-sm text-destructive">{errors[field][0]}</p>
+    ) : null;
   }
 
-  return <p className="mt-1 text-sm text-red-600 dark:text-red-300">{errors[0]}</p>;
-}
-
-export function ProfileFormFields({
-  errors,
-  defaultValues,
-}: ProfileFormFieldsProps) {
-  const [targetTitleOption, setTargetTitleOption] = useState(
-    defaultValues?.targetTitleOption ?? "",
-  );
-  const [skillsPreview, setSkillsPreview] = useState<string[]>(
-    normalizeSkillsInput(defaultValues?.skills),
-  );
+  function control(field: Exclude<ProfileFormFieldName, "workPreferences">) {
+    return {
+      id: field,
+      name: field,
+      value: draft[field],
+      "aria-invalid": Boolean(errors?.[field]),
+      "aria-describedby": errors?.[field] ? field + "-error" : field === "skills" ? "skills-hint" : undefined,
+      onChange(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
+        const value = event.currentTarget.value;
+        onEdit(field === "targetTitleOption"
+          ? { ...draft, targetTitleOption: value, targetTitleOther: "" }
+          : { ...draft, [field]: value });
+      },
+    };
+  }
 
   return (
-    <>
-      <section className="space-y-4 rounded-xl bg-white/85 p-5 shadow-sm dark:bg-slate-900/70">
-        <div className="space-y-1">
-          <h2 className="text-base font-semibold text-slate-950 dark:text-slate-100">Canonical Profile</h2>
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
+    <div className="space-y-7 rounded-lg bg-card p-4 text-sm font-semibold sm:p-6 [&>section]:space-y-4 [&_.folio-field]:font-normal">
+      <section>
+        <h2 className="folio-section">Job preferences</h2>
+        <div className="grid gap-4 min-[731px]:grid-cols-2">
           <div>
-            <label htmlFor="targetTitleOption" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              Target role
-            </label>
-            <ProfileSelect
-              id="targetTitleOption"
-              name="targetTitleOption"
-              defaultValue={defaultValues?.targetTitleOption ?? ""}
-              onChange={(event) => setTargetTitleOption(event.currentTarget.value)}
-            >
-              <option value="">Not specified</option>
-              {TARGET_TITLE_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
+            <label htmlFor="targetTitleOption">Target role</label>
+            <ProfileSelect {...control("targetTitleOption")}>
+              <option value="">Select a role</option>
+              {TARGET_TITLE_OPTIONS.map((option) => <option key={option}>{option}</option>)}
               <option value={TARGET_TITLE_OTHER_OPTION}>Other</option>
             </ProfileSelect>
-            <FieldError errors={errors?.targetTitleOption} />
-
-            {targetTitleOption === TARGET_TITLE_OTHER_OPTION ? (
+            {error("targetTitleOption")}
+            {draft.targetTitleOption === TARGET_TITLE_OTHER_OPTION && (
               <div className="mt-3">
-                <label
-                  htmlFor="targetTitleOther"
-                  className="text-sm font-medium text-slate-950 dark:text-slate-100"
-                >
-                  Custom target role
-                </label>
-                <Input
-                  id="targetTitleOther"
-                  name="targetTitleOther"
-                  autoComplete="organization-title"
-                  defaultValue={defaultValues?.targetTitleOther}
-                />
-                <FieldError errors={errors?.targetTitleOther} />
+                <label htmlFor="targetTitleOther">Custom target role</label>
+                <Input autoComplete="organization-title" {...control("targetTitleOther")} />
+                {error("targetTitleOther")}
               </div>
-            ) : null}
+            )}
           </div>
-
           <div>
-            <label htmlFor="locationPreference" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              Location preference
-            </label>
+            <label htmlFor="locationPreference">Location preference</label>
             <Input
-              id="locationPreference"
-              name="locationPreference"
+              {...control("locationPreference")}
               autoComplete="address-level2"
               list="location-preference-suggestions"
-              defaultValue={defaultValues?.locationPreference}
+              placeholder="City, region or time zone…"
             />
             <datalist id="location-preference-suggestions">
-              {locationPreferenceSuggestions.map((suggestion) => (
-                <option key={suggestion} value={suggestion} />
-              ))}
+              {locationPreferenceSuggestions.map((suggestion) => <option key={suggestion} value={suggestion} />)}
             </datalist>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Suggested phrases keep this globally useful without forcing a city list.
-            </p>
-            <FieldError errors={errors?.locationPreference} />
+            {error("locationPreference")}
           </div>
         </div>
-
         <fieldset>
-          <legend className="text-sm font-medium text-slate-950 dark:text-slate-100">Work preferences</legend>
-          <div className="mt-2 grid gap-2 md:grid-cols-3">
+          <legend>Work preferences <span className="folio-meta ml-1">Choose any</span></legend>
+          <div className="mt-1 flex flex-wrap gap-x-5">
             {workPreferenceOptions.map((option) => (
-              <label
-                key={option.value}
-                className="flex items-start gap-3 rounded-md border border-slate-200 bg-white px-3 py-3 dark:border-slate-700 dark:bg-slate-900"
-              >
+              <label key={option.value} className="flex min-h-10 items-center gap-2 font-medium hover:underline pointer-coarse:min-h-11">
                 <input
                   type="checkbox"
+                  className="size-4"
                   name="workPreferences"
                   value={option.value}
-                  defaultChecked={defaultValues?.workPreferences?.includes(option.value)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-950 focus:ring-slate-400 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:focus:ring-slate-500"
+                  checked={draft.workPreferences.includes(option.value)}
+                  aria-invalid={Boolean(errors?.workPreferences)}
+                  aria-describedby={errors?.workPreferences ? "workPreferences-error" : undefined}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    const workPreferences = checked
+                      ? [...draft.workPreferences, option.value]
+                      : draft.workPreferences.filter((value) => value !== option.value);
+                    onEdit({ ...draft, workPreferences });
+                  }}
                 />
-                <span>
-                  <span className="block text-sm font-medium text-slate-950 dark:text-slate-100">
-                    {option.label}
-                  </span>
-                  <span className="block text-xs text-slate-500 dark:text-slate-400">
-                    {option.description}
-                  </span>
-                </span>
+                {option.label}
               </label>
             ))}
           </div>
-          <FieldError errors={errors?.workPreferences} />
+          {error("workPreferences")}
         </fieldset>
       </section>
 
-      <section className="space-y-4 rounded-xl bg-white/85 p-5 shadow-sm dark:bg-slate-900/70">
-        <div className="space-y-1">
-          <h2 className="text-base font-semibold text-slate-950 dark:text-slate-100">Skills & Experience</h2>
+      <section>
+        <h2 className="folio-section">Experience and skills</h2>
+        <div className="max-w-sm">
+          <label htmlFor="yearsOfExperience">Years of experience</label>
+          <ProfileSelect {...control("yearsOfExperience")}>
+            <option value="">Select a range</option>
+            {YEARS_OF_EXPERIENCE_OPTIONS.map((option) => (
+              <option key={option} value={option}>{yearsOfExperienceLabels[option]}</option>
+            ))}
+          </ProfileSelect>
+          {error("yearsOfExperience")}
         </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          <div>
-            <label htmlFor="yearsOfExperience" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              Years of experience
-            </label>
-            <ProfileSelect
-              id="yearsOfExperience"
-              name="yearsOfExperience"
-              defaultValue={defaultValues?.yearsOfExperience}
-            >
-              <option value="">Not specified</option>
-              {YEARS_OF_EXPERIENCE_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {yearsOfExperienceLabels[option]}
-                </option>
-              ))}
-            </ProfileSelect>
-            <FieldError errors={errors?.yearsOfExperience} />
-          </div>
-
-          <div>
-            <label htmlFor="skills" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              Skills
-            </label>
-            <Textarea
-              id="skills"
-              name="skills"
-              rows={5}
-              defaultValue={defaultValues?.skills}
-              onChange={(event) => {
-                setSkillsPreview(normalizeSkillsInput(event.currentTarget.value));
-              }}
-              placeholder="Project management, SQL, stakeholder communication&#10;A/B testing, user research"
-            />
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Separate skills with commas or line breaks. Duplicates are removed when saved.
-            </p>
-            {skillsPreview.length > 0 ? (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {skillsPreview.map((skill) => (
-                  <span
-                    key={skill}
-                    className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                  >
-                    {skill}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            <FieldError errors={errors?.skills} />
-          </div>
-        </div>
-
         <div>
-          <label htmlFor="experienceSummary" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-            Experience summary
-          </label>
+          <label htmlFor="skills">Skills</label>
           <Textarea
-            id="experienceSummary"
-            name="experienceSummary"
-            rows={6}
-            defaultValue={defaultValues?.experienceSummary}
+            {...control("skills")}
+            rows={Math.min(6, Math.max(3, draft.skills.split("\n").length))}
+            className="min-h-20"
+            placeholder="Copy editing, research, project planning…"
           />
-          <FieldError errors={errors?.experienceSummary} />
+          <p id="skills-hint" className="folio-meta mt-1">Use commas or line breaks. Duplicate skills count once.</p>
+          {error("skills")}
+          {skills.length > 0 && (
+            <ul aria-label="Skills preview" className="mt-2 flex flex-wrap gap-1.5">
+              {skills.map((skill) => (
+                <li key={skill} dir="auto" className="max-w-full rounded-md bg-muted px-2 py-1 text-[0.8125rem] font-medium">{skill}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <label htmlFor="experienceSummary">Experience summary</label>
+          <Textarea {...control("experienceSummary")} rows={5} placeholder="What have you worked on? What changed as a result?" />
+          {error("experienceSummary")}
         </div>
       </section>
 
-      <section className="space-y-4 rounded-xl bg-white/85 p-5 shadow-sm dark:bg-slate-900/70">
-        <div className="space-y-1">
-          <h2 className="text-base font-semibold text-slate-950 dark:text-slate-100">Career Links</h2>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          <div>
-            <label htmlFor="portfolioUrl" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              Portfolio URL
-            </label>
-            <Input
-              id="portfolioUrl"
-              name="portfolioUrl"
-              type="url"
-              placeholder="https://..."
-              defaultValue={defaultValues?.portfolioUrl}
-            />
-            <FieldError errors={errors?.portfolioUrl} />
+      <section>
+        <h2 className="folio-section">Career links</h2>
+        {([
+          ["portfolioUrl", "Portfolio URL", "https://example.org/…"],
+          ["linkedinUrl", "LinkedIn URL", "https://www.linkedin.com/in/…"],
+          ["githubUrl", "GitHub URL", "https://github.com/…"],
+        ] as const).map(([key, label, placeholder]) => (
+          <div key={key}>
+            <label htmlFor={key}>{label}</label>
+            <Input {...control(key)} type="url" autoComplete="off" spellCheck={false} placeholder={placeholder} />
+            {error(key)}
           </div>
-
-          <div>
-            <label htmlFor="githubUrl" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              GitHub URL
-            </label>
-            <Input
-              id="githubUrl"
-              name="githubUrl"
-              type="url"
-              placeholder="https://github.com/..."
-              defaultValue={defaultValues?.githubUrl}
-            />
-            <FieldError errors={errors?.githubUrl} />
-          </div>
-
-          <div>
-            <label htmlFor="linkedinUrl" className="text-sm font-medium text-slate-950 dark:text-slate-100">
-              LinkedIn URL
-            </label>
-            <Input
-              id="linkedinUrl"
-              name="linkedinUrl"
-              type="url"
-              placeholder="https://www.linkedin.com/in/..."
-              defaultValue={defaultValues?.linkedinUrl}
-            />
-            <FieldError errors={errors?.linkedinUrl} />
-          </div>
-        </div>
+        ))}
       </section>
-    </>
+
+      <section>
+        <details>
+          <summary className="min-h-9 py-2 text-[0.9375rem] text-accent-foreground hover:underline pointer-coarse:min-h-11">
+            View or edit resume source text
+          </summary>
+          <p className="mt-1 mb-3 font-normal text-muted-foreground">
+            Saved text can inform optional AI suggestions, comparisons and interview prep.
+            To remove it from future requests, clear this field and save.
+          </p>
+          <label htmlFor="resumeText">Resume source text</label>
+          <Textarea {...control("resumeText")} rows={10} autoComplete="off" spellCheck={false} />
+          {error("resumeText")}
+        </details>
+      </section>
+    </div>
   );
 }

@@ -1,253 +1,213 @@
 "use client";
 
-import { useActionState, useState } from "react";
-
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  extractProfileDetails,
-  type ExtractProfileDetailsActionState,
-} from "@/features/profiles/actions";
-import { yearsOfExperienceLabels } from "@/features/profiles/options";
-import {
-  MAX_PROFILE_RESUME_EXTRACTION_CHARS,
-  MIN_PROFILE_RESUME_EXTRACTION_CHARS,
-  type ProfileExtractionSuggestion,
-} from "@/features/profiles/schemas";
+import { extractProfileDetails, importResumeText, type ExtractionResult } from "../actions";
+import { type ProfileDraft, fieldLabels } from "../draft";
+import { hasExtractableResumeText, isResumeTextTooLongForProfileExtraction } from "../schemas";
+import { reviewPatch } from "../suggestion-apply";
+import { ProfileComparison } from "./profile-comparison";
+import { AI_USAGE_POLICY } from "@/features/ai-usage/policy";
+import { ResumeUploadPanel } from "./resume-upload-panel";
 
-type ProfileExtractionPanelProps = {
-  className?: string;
-  hasSavedResumeText: boolean;
-  savedResumeTextLength: number;
-  isProfileDirty: boolean;
-  isProfileSaving: boolean;
-  onApplySuggestions: (suggestions: ProfileExtractionSuggestion) => void;
+type ExtractionProps = {
+  availability: import("@/features/ai-usage/availability").AiAvailability;
+  draftToken: string;
+  draft: ProfileDraft;
+  savedText: string;
+  savedVersion?: string;
+  saving: boolean;
+  onActive: (active: boolean) => void;
+  onExhausted: () => void;
+  onApply: (next: ProfileDraft) => void;
 };
-
-const initialState: ExtractProfileDetailsActionState = {};
-
-const workPreferenceLabels: Record<
-  ProfileExtractionSuggestion["workPreferences"][number],
-  string
-> = {
-  ONSITE: "Onsite",
-  HYBRID: "Hybrid",
-  REMOTE: "Remote",
-};
-
-function SuggestionList({
-  title,
-  items,
-}: {
-  title: string;
-  items: string[];
-}) {
-  if (items.length === 0) {
-    return null;
-  }
-
-  return (
-    <div className="space-y-2">
-      <h4 className="text-sm font-medium text-slate-950 dark:text-slate-100">{title}</h4>
-      <div className="flex flex-wrap gap-2">
-        {items.map((item) => (
-          <span
-            key={item}
-            className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            {item}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 export function ProfileExtractionPanel({
-  className,
-  hasSavedResumeText,
-  savedResumeTextLength,
-  isProfileDirty,
-  isProfileSaving,
-  onApplySuggestions,
-}: ProfileExtractionPanelProps) {
-  const [applyMessage, setApplyMessage] = useState<string | null>(null);
-  const [state, formAction, isPending] = useActionState(
-    extractProfileDetails,
-    initialState,
+  availability, draftToken, draft, savedText, savedVersion, saving, onActive, onApply, onExhausted,
+}: ExtractionProps) {
+  const revision = useRef(0);
+  const inFlight = useRef(false);
+  const [pending, setPending] = useState<"file" | "saved" | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [result, setResult] = useState<ExtractionResult>({});
+  const [start, setStart] = useState(draft);
+  const [includeText, setIncludeText] = useState(true);
+  const canExtractSaved = savedVersion && savedText === draft.resumeText &&
+    hasExtractableResumeText(savedText) && !isResumeTextTooLongForProfileExtraction(savedText);
+  const { fields, collisions, next } = reviewPatch(
+    start, draft, result.suggestions, includeText ? result.extractedText : undefined,
+  );
+  const disabled = !availability.available || availability.extraction || result.refreshRequired || result.exhausted;
+  const hasReview = Boolean(result.suggestions || result.extractedText);
+
+  function selectFile(nextFile: File | null) {
+    if (disabled) return;
+    revision.current++;
+    setFile(nextFile);
+    setResult({});
+    onActive(Boolean(nextFile) || inFlight.current);
+  }
+
+  async function run(source: "file" | "saved") {
+    if (disabled || inFlight.current || saving) return;
+    const request = ++revision.current;
+    inFlight.current = true;
+    setPending(source);
+    setResult({});
+    setStart(draft);
+    setIncludeText(true);
+    onActive(true);
+
+    try {
+      let response: ExtractionResult;
+      if (source === "file" && file) {
+        const data = new FormData();
+        data.set("resumeFile", file);
+        response = await importResumeText(draftToken, data);
+      } else if (source === "saved" && canExtractSaved) {
+        response = await extractProfileDetails(draftToken, savedVersion);
+      } else return;
+      if (response.exhausted) onExhausted();
+      if (request === revision.current) setResult(response);
+    } catch {
+      if (request === revision.current) {
+        setResult({ formError: "The request failed or was too large. Check your connection or try a smaller file. An extraction may count toward your limit." });
+      }
+    } finally {
+      inFlight.current = false;
+      setPending(null);
+    }
+  }
+
+  function editResume() {
+    const field = document.getElementById("resumeText");
+    field?.closest("details")?.setAttribute("open", "");
+    field?.focus();
+  }
+
+  const explanation = (
+    <>
+      <p className="max-w-[75ch]">
+        Extraction sends 200 to 12,000 readable characters to OpenAI. Check for personal information first.
+        Review suggestions before applying them to your draft. Save changes separately.
+      </p>
+      <p className="folio-meta">
+        Files and saved text share {AI_USAGE_POLICY.PROFILE_EXTRACTION.dailyLimit} extractions per day, resetting at midnight UTC.
+        Each completed request counts, even without suggestions.
+      </p>
+    </>
   );
 
-  const isActionDisabled =
-    isPending || isProfileSaving || isProfileDirty || !hasSavedResumeText;
-
-  function handleApplySuggestions() {
-    if (!state.suggestions) {
-      return;
-    }
-
-    onApplySuggestions(state.suggestions);
-    setApplyMessage("Suggestions applied to the form. Save changes to persist them.");
+  if (!availability.available) {
+    return (
+      <section id="resume-tools" aria-labelledby="resume-tools-title" className="space-y-2 text-sm">
+        <h2 className="folio-section" id="resume-tools-title">Resume options</h2>
+        <p>AI extraction is unavailable. You can still paste your resume or edit any profile field.</p>
+        <Button type="button" variant="secondary" disabled={saving} onClick={editResume}>
+          {draft.resumeText ? "Edit resume text" : "Add resume text"}
+        </Button>
+        <details className="space-y-2">
+          <summary className="w-fit py-2 font-semibold text-accent-foreground hover:underline">How AI extraction works</summary>
+          {explanation}
+        </details>
+      </section>
+    );
   }
 
   return (
-    <div
-      className={[
-        "space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/60",
-        className,
-      ]
-        .filter(Boolean)
-        .join(" ")}
-    >
-      <div className="space-y-1">
-        <h3 className="text-base font-semibold text-slate-950 dark:text-slate-100">AI profile extraction</h3>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
-          Generate suggestions from saved resume source text.
-        </p>
+    <section id="resume-tools" aria-labelledby="resume-tools-title" className="space-y-5 rounded-lg bg-card p-4 text-sm sm:p-6">
+      <div className="space-y-2">
+        <h2 className="folio-section" id="resume-tools-title">Import from a resume</h2>
+        {explanation}
       </div>
-
-      <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400">
-        <p>
-          Save at least {MIN_PROFILE_RESUME_EXTRACTION_CHARS} characters of resume text before extracting suggestions.
-        </p>
-        <p>
-          Resume text must stay under {MAX_PROFILE_RESUME_EXTRACTION_CHARS.toLocaleString()} characters.
-        </p>
-        {hasSavedResumeText ? (
-          <p>Saved resume text length: {savedResumeTextLength.toLocaleString()} characters.</p>
-        ) : null}
-      </div>
-
-      {!hasSavedResumeText ? (
-        <div className="rounded-md border border-dashed border-slate-300 bg-white px-4 py-3 text-sm text-slate-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300">
-          Add and save resume text before extracting profile details.
-        </div>
-      ) : null}
-
-      {isProfileDirty ? (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
-          Save or discard your current profile edits before extracting from the saved resume text.
-        </div>
-      ) : null}
-
-      <div className="space-y-3">
-        <Button
-          type="submit"
-          formAction={formAction}
-          disabled={isActionDisabled}
-        >
-          {isPending ? "Extracting profile details..." : "Extract profile details"}
-        </Button>
-
-        {isPending ? (
-          <p className="text-sm text-slate-600 dark:text-slate-300" role="status">
-            Extracting profile suggestions... This may take a few seconds.
+      {availability.extraction && <p id="extraction-limit" role="status" tabIndex={-1} className="font-semibold">Profile extraction limit reached. Reload after midnight UTC.</p>}
+      <div className="grid gap-6 min-[731px]:grid-cols-2">
+        <ResumeUploadPanel
+          file={file}
+          sourceDisabled={Boolean(disabled) || saving}
+          onSelect={selectFile}
+          onImport={() => run("file")}
+          pending={pending === "file"}
+          disabled={Boolean(disabled || pending) || saving || hasReview}
+        />
+        <div className="flex min-w-0 flex-col items-start gap-2">
+          <h3 className="font-semibold">Saved resume text</h3>
+          <p className="grow text-muted-foreground">
+            {savedText !== draft.resumeText
+              ? "Save or discard your resume edits to extract from saved text."
+              : canExtractSaved ? `${savedText.length.toLocaleString("en-US")} characters available for extraction.`
+              : !savedText ? "Paste text into your profile and save it to use this option."
+              : "Edit your resume text to 200–12,000 readable characters and save it to use this option."}
           </p>
-        ) : null}
-
-        {state.formError ? (
-          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200">
-            {state.formError}
-          </div>
-        ) : null}
-
-        {state.successMessage ? (
-          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200">
-            {state.successMessage}
-          </div>
-        ) : null}
-      </div>
-
-      {state.suggestions ? (
-        <div className="space-y-4 rounded-md border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h4 className="text-sm font-semibold text-slate-950 dark:text-slate-100">Suggested profile details</h4>
-            </div>
+          {canExtractSaved ? (
             <Button
-              type="button"
-              onClick={handleApplySuggestions}
-              disabled={isProfileSaving}
+              type="button" variant="secondary"
+              disabled={disabled || Boolean(pending) || saving || hasReview}
+              onClick={() => run("saved")}
             >
+              {pending === "saved" ? "Extracting…" : "Extract profile details"}
+            </Button>
+          ) : (
+            <Button type="button" variant="secondary" disabled={saving} onClick={editResume}>
+              {draft.resumeText ? "Edit resume text" : "Add resume text"}
+            </Button>
+          )}
+        </div>
+      </div>
+      <p className={pending ? "font-medium" : "sr-only"} role="status">
+        {pending ? "Extracting profile suggestions…" : hasReview ? "Your review is ready below." : ""}
+      </p>
+      {result.formError && <p className="font-medium text-destructive" role="alert">{result.formError}</p>}
+      {hasReview && (
+        <section className="space-y-4 border-t pt-5">
+          <div className="space-y-1">
+            <h3 className="folio-section">Review suggested replacements</h3>
+            <p>
+              Check each change for mistakes. Apply replaces only the fields below in your draft.
+              Nothing is saved until you choose Save changes.
+            </p>
+          </div>
+          {result.extractedText && (
+            <div>
+              <label className="flex min-h-10 items-center gap-2 font-semibold pointer-coarse:min-h-11">
+                <input type="checkbox" className="size-4" checked={includeText}
+                  onChange={(event) => setIncludeText(event.currentTarget.checked)} />
+                Use imported resume source text
+              </label>
+              {!fields.includes("resumeText") && (
+                <details>
+                  <summary className="min-h-9 py-2 hover:underline">Imported text preview</summary>
+                  <p className="max-h-52 overflow-auto whitespace-pre-wrap">{result.extractedText}</p>
+                </details>
+              )}
+            </div>
+          )}
+          <ProfileComparison fields={fields} before={draft} after={next} />
+          {!fields.length && <p>No draft fields would change.</p>}
+          {collisions.length > 0 && (
+            <div role="alert" className="space-y-2 rounded-md border-l-4 border-accent-foreground bg-accent p-3">
+              <p>You edited {collisions.map((key) => fieldLabels[key]).join(", ")}. Check the replacements again before applying.</p>
+              <Button type="button" variant="secondary" onClick={() => setStart(draft)}>
+                Reviewed changes
+              </Button>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button"
+              disabled={saving || !fields.length || collisions.length > 0}
+              onClick={() => onApply(next)}>
               Apply suggestions
             </Button>
+            <Button type="button" variant="ghost" disabled={saving} onClick={() => {
+              setResult({});
+              onActive(Boolean(file));
+              document.getElementById(availability.extraction ? "extraction-limit" : "resumeFile")?.focus();
+            }}>
+              Close review
+            </Button>
           </div>
-
-          {applyMessage ? (
-            <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200">
-              {applyMessage}
-            </div>
-          ) : null}
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            {state.suggestions.targetTitle ? (
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Target title
-                </p>
-                <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{state.suggestions.targetTitle}</p>
-              </div>
-            ) : null}
-
-            {state.suggestions.yearsOfExperience ? (
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Experience range
-                </p>
-                <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">
-                  {yearsOfExperienceLabels[state.suggestions.yearsOfExperience]}
-                </p>
-              </div>
-            ) : null}
-          </div>
-
-          {state.suggestions.experienceSummary ? (
-            <div className="space-y-2">
-              <h4 className="text-sm font-medium text-slate-950">Experience summary</h4>
-              <p className="text-sm leading-6 text-slate-700 dark:text-slate-200">
-                {state.suggestions.experienceSummary}
-              </p>
-            </div>
-          ) : null}
-
-          <SuggestionList title="Skills" items={state.suggestions.skills} />
-          <SuggestionList
-            title="Work preferences"
-            items={state.suggestions.workPreferences.map((value) => workPreferenceLabels[value])}
-          />
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            {state.suggestions.portfolioUrl ? (
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Portfolio
-                </p>
-                <p className="mt-1 break-all text-sm text-slate-700">
-                  {state.suggestions.portfolioUrl}
-                </p>
-              </div>
-            ) : null}
-            {state.suggestions.githubUrl ? (
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  GitHub
-                </p>
-                <p className="mt-1 break-all text-sm text-slate-700">
-                  {state.suggestions.githubUrl}
-                </p>
-              </div>
-            ) : null}
-            {state.suggestions.linkedinUrl ? (
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  LinkedIn
-                </p>
-                <p className="mt-1 break-all text-sm text-slate-700">
-                  {state.suggestions.linkedinUrl}
-                </p>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-    </div>
+        </section>
+      )}
+    </section>
   );
 }

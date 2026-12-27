@@ -30,6 +30,7 @@ type AiUsageRejection = "CONCURRENCY_LIMIT" | "DAILY_LIMIT";
 export type AiUsageReservationResult =
   | {
       reservationId: string;
+      lastSlot: boolean;
       status: "reserved";
     }
   | {
@@ -78,7 +79,7 @@ async function releaseExpiredReservationsForUser(
       continue;
     }
 
-    await transaction.aiUsageDaily.updateMany({
+    const daily = await transaction.aiUsageDaily.updateMany({
       where: {
         id: reservation.usageDayId,
         inFlight: {
@@ -94,7 +95,7 @@ async function releaseExpiredReservationsForUser(
         },
       },
     });
-    await transaction.aiUsageConcurrency.updateMany({
+    const concurrency = await transaction.aiUsageConcurrency.updateMany({
       where: {
         userId,
         activeRequests: {
@@ -107,6 +108,7 @@ async function releaseExpiredReservationsForUser(
         },
       },
     });
+    if (daily.count !== 1 || concurrency.count !== 1) throw new Error("Usage settlement failed");
   }
 }
 
@@ -119,6 +121,8 @@ export async function reserveAiUsage(
   const day = getUtcDayStart(now);
 
   return prisma.$transaction(async (transaction) => {
+    // Serialize first use too. Concurrent empty-update upserts can race on a new account.
+    await transaction.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
     // A crashed request must not permanently consume an in-flight slot. The provider
     // deadline is shorter than this lease, so a reclaimed request cannot still be valid.
     await releaseExpiredReservationsForUser(transaction, userId, now);
@@ -158,7 +162,7 @@ export async function reserveAiUsage(
     });
 
     if (consumedQuota.count === 0) {
-      return { reason: "DAILY_LIMIT", status: "rejected" };
+      return { reason: usageDay.inFlight ? "CONCURRENCY_LIMIT" : "DAILY_LIMIT", status: "rejected" };
     }
 
     await transaction.aiUsageConcurrency.upsert({
@@ -213,7 +217,7 @@ export async function reserveAiUsage(
       },
     });
 
-    return { reservationId: reservation.id, status: "reserved" };
+    return { reservationId: reservation.id, status: "reserved", lastSlot: usageDay.remaining === 1 };
   });
 }
 
@@ -257,7 +261,7 @@ async function settleAiUsageReservation(
       return false;
     }
 
-    await transaction.aiUsageDaily.updateMany({
+    const daily = await transaction.aiUsageDaily.updateMany({
       where: {
         id: reservation.usageDayId,
         inFlight: {
@@ -280,7 +284,7 @@ async function settleAiUsageReservation(
               },
             },
     });
-    await transaction.aiUsageConcurrency.updateMany({
+    const concurrency = await transaction.aiUsageConcurrency.updateMany({
       where: {
         activeRequests: {
           gt: 0,
@@ -294,6 +298,7 @@ async function settleAiUsageReservation(
       },
     });
 
+    if (daily.count !== 1 || concurrency.count !== 1) throw new Error("Usage settlement failed");
     return true;
   });
 }

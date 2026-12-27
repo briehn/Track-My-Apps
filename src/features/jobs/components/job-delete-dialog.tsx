@@ -1,6 +1,9 @@
 "use client";
 
-import { useActionState } from "react";
+import { ReturnField } from "./record-link";
+
+import { useRef, useState, type RefObject } from "react";
+import { useFormWrite } from "@/hooks/use-form-write";
 
 import {
   Dialog,
@@ -16,6 +19,8 @@ import {
 } from "@/features/jobs/actions";
 
 type JobDeleteDialogProps = {
+  trigger: RefObject<HTMLButtonElement | null>;
+  updatedAt: Date;
   company: string;
   jobId: string;
   onOpenChange: (open: boolean) => void;
@@ -25,42 +30,45 @@ type JobDeleteDialogProps = {
 
 const initialDeleteState: JobManagementActionState = {};
 
-export function JobDeleteDialog({
-  company,
-  jobId,
-  onOpenChange,
-  open,
-  title,
-}: JobDeleteDialogProps) {
-  const [deleteState, deleteAction, isDeleting] = useActionState(
+export function JobDeleteDialog(props: JobDeleteDialogProps) {
+  return props.open ? <ConfirmJobDelete {...props} /> : null;
+}
+
+function ConfirmJobDelete(props: JobDeleteDialogProps) {
+  const [{ company, jobId, title, updatedAt }] = useState(props);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const { state: deleteState, submit: deleteAction, pending: isDeleting } = useFormWrite(
     deleteJob,
     initialDeleteState,
   );
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => onOpenChange(nextOpen)}>
-      <DialogContent>
-        <DialogTitle>Delete job?</DialogTitle>
-        <div className="mt-4 border-l-2 border-red-300 pl-3 dark:border-red-400/60">
-          <p className="font-medium text-slate-950 dark:text-slate-100">{title}</p>
-          <p className="mt-0.5 text-slate-600 dark:text-slate-300">{company}</p>
+    <Dialog open onOpenChange={(open) => { if (!isDeleting) props.onOpenChange(open); }}>
+      <DialogContent initialFocus={cancel} finalFocus={props.trigger} className="[overflow-wrap:anywhere]">
+        <DialogTitle>Delete job<span className="sr-only"> {title} at {company}</span>?</DialogTitle>
+        <div className="mt-4 rounded-md border-l-4 border-destructive bg-muted p-3">
+          <p className="font-semibold" dir="auto">{title}</p>
+          <p className="mt-0.5 text-muted-foreground" dir="auto">{company}</p>
         </div>
         <DialogDescription className="mt-4">
           This permanently deletes the job and its related notes, contacts, and analysis. This action cannot be undone.
         </DialogDescription>
 
-        <form action={deleteAction} className="mt-5 flex justify-end gap-2">
+        <form action={deleteAction} className="mt-5 flex flex-wrap justify-end gap-2">
+          <ReturnField />
+          <input type="hidden" name="intent" value="delete-job" />
+          <input type="hidden" name="expectedUpdatedAt" value={updatedAt.toISOString()} />
           <input type="hidden" name="jobId" value={jobId} />
           <input type="hidden" name="confirmDelete" value="on" />
-          <DialogClose render={<Button type="button" variant="secondary" disabled={isDeleting} />}>
+          <DialogClose render={<Button ref={cancel} type="button" variant="secondary" disabled={isDeleting} />}>
             Cancel
           </DialogClose>
-          <Button type="submit" variant="destructive" disabled={isDeleting}>
-            {isDeleting ? "Deleting..." : "Delete job"}
+          <Button data-leaves-page type="submit" variant="destructive" disabled={isDeleting}>
+            {isDeleting ? "Deleting…" : "Delete job"}
           </Button>
         </form>
         {deleteState.formError ? (
-          <p className="mt-3 text-sm text-red-700 dark:text-red-300" role="alert">
+          <p className="mt-3 text-sm text-destructive" role="alert">
             {deleteState.formError}
           </p>
         ) : null}

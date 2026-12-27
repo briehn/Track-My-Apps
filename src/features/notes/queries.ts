@@ -19,6 +19,7 @@ export async function getNotesForJobForCurrentUser(jobId: string) {
       id: true,
       body: true,
       createdAt: true,
+      updatedAt: true,
     },
   });
 }

@@ -22,7 +22,7 @@ export type OutreachStatus = (typeof OUTREACH_STATUSES)[number];
 export const jobContactTypeLabels: Record<JobContactType, string> = {
   RECRUITER: "Recruiter / Talent Partner",
   HIRING_MANAGER: "Likely hiring manager",
-  ENGINEER: "Engineer / Team member",
+  ENGINEER: "Engineer",
   CONNECTION: "Alumni / Existing connection",
   LEADERSHIP: "Founder / Department leader",
   OTHER: "Other",
@@ -30,8 +30,8 @@ export const jobContactTypeLabels: Record<JobContactType, string> = {
 
 export const contactTypeRelevance: Record<JobContactType, string> = {
   RECRUITER: "Recruiters may help route your application.",
-  HIRING_MANAGER: "Engineering managers may understand the team's hiring needs.",
-  ENGINEER: "Engineers can provide team context or referrals.",
+  HIRING_MANAGER: "Hiring managers may understand the team's hiring needs.",
+  ENGINEER: "Engineers can explain their team’s work.",
   CONNECTION: "Existing connections or alumni may offer context or a warm introduction.",
   LEADERSHIP: "Leaders at smaller companies may have direct context on the role.",
   OTHER: "Add why this person is relevant to your search.",

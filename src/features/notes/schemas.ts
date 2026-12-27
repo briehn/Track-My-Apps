@@ -8,6 +8,7 @@ export const createNoteSchema = z.object({
 export type CreateNoteInput = z.infer<typeof createNoteSchema>;
 
 export const deleteNoteSchema = z.object({
+  confirmDelete: z.literal("on"),
   jobId: z.string().min(1, "Job is required."),
   noteId: z.string().min(1, "Note is required."),
 });

@@ -3,6 +3,7 @@ import type { DetectedJobImportSource } from "@/features/jobs/importers/job-url"
 
 export type JobImportWarning = {
   code:
+    | "UTC_DEADLINE"
     | "INFERRED_COMPANY"
     | "INVALID_APPLICATION_DEADLINE"
     | "INVALID_BASE_SALARY"

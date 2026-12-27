@@ -78,3 +78,33 @@ describe("extractResumeTextFromUploadFile", () => {
     } satisfies Partial<ResumeImportError>);
   });
 });
+
+describe("upload byte and text boundaries", () => {
+  it.each([1_100_000, MAX_RESUME_UPLOAD_BYTES - 1, MAX_RESUME_UPLOAD_BYTES])(
+    "reaches normalization with %i UTF-8 bytes",
+    async (size) => {
+      const text = "\u00e9".repeat(200);
+      const file = new File([text, " ".repeat(size - 400)], "resume.txt");
+      expect(file.size).toBe(size);
+      await expect(extractResumeTextFromUploadFile(file)).resolves.toEqual({
+        extractedText: text, format: "txt",
+      });
+    },
+  );
+
+  it.each(["txt", "docx", "pdf"])("rejects empty and oversized %s before reading bytes", async (extension) => {
+    const name = "resume." + extension;
+    await expect(extractResumeTextFromUploadFile(new File([], name)))
+      .rejects.toMatchObject({ code: "EMPTY_FILE" });
+    const file = new File([new Uint8Array(MAX_RESUME_UPLOAD_BYTES + 1)], name);
+    await expect(extractResumeTextFromUploadFile(file)).rejects.toMatchObject({ code: "FILE_TOO_LARGE" });
+  });
+
+  it("redacts untrusted parser errors", async () => {
+    const file = new File(["private marker"], "broken.docx");
+    await expect(extractResumeTextFromUploadFile(file)).rejects.toMatchObject({
+      code: "EXTRACTION_FAILED",
+      message: "We could not extract text from that file. Try another file or paste resume text manually.",
+    });
+  });
+});

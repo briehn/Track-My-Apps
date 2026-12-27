@@ -1,6 +1,21 @@
 import { requireUser } from "@/features/auth/require-user";
 import { prisma } from "@/server/db/prisma";
 
+export const profileFields = {
+  id: true,
+  targetTitle: true,
+  locationPreference: true,
+  workPreferences: true,
+  yearsOfExperience: true,
+  skills: true,
+  experienceSummary: true,
+  resumeText: true,
+  portfolioUrl: true,
+  githubUrl: true,
+  linkedinUrl: true,
+  updatedAt: true,
+} as const;
+
 export async function getProfileForCurrentUser() {
   const user = await requireUser();
 
@@ -8,20 +23,7 @@ export async function getProfileForCurrentUser() {
     where: {
       userId: user.id,
     },
-    select: {
-      id: true,
-      targetTitle: true,
-      locationPreference: true,
-      workPreferences: true,
-      yearsOfExperience: true,
-      skills: true,
-      experienceSummary: true,
-      resumeText: true,
-      portfolioUrl: true,
-      githubUrl: true,
-      linkedinUrl: true,
-      updatedAt: true,
-    },
+    select: profileFields,
   });
 }
 

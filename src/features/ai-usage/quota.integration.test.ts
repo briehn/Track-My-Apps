@@ -35,6 +35,9 @@ async function reserveOrFail(userId: string, feature: AiUsageFeatureValue) {
 
 describe.runIf(runDatabaseIntegrationTests)("AI usage quota PostgreSQL integration", () => {
   beforeAll(async () => {
+    if (!process.env.DATABASE_URL || process.env.DATABASE_URL !== process.env.DIRECT_URL) {
+      throw new Error("Use a verified disposable test database with matching runtime and direct URLs.");
+    }
     aiUsage = await import("@/features/ai-usage/quota");
     ({ prisma } = await import("@/server/db/prisma"));
   });
@@ -174,5 +177,53 @@ describe.runIf(runDatabaseIntegrationTests)("AI usage quota PostgreSQL integrati
         testDay,
       ),
     ).resolves.toMatchObject({ status: "reserved" });
+  });
+
+  it("serializes simultaneous first use and allows only one settlement", async () => {
+    const userId = await createTestUser();
+    const results = await Promise.all([
+      aiUsage.reserveAiUsage(userId, "JOB_MATCH", testDay),
+      aiUsage.reserveAiUsage(userId, "JOB_MATCH", testDay),
+      aiUsage.reserveAiUsage(userId, "PROFILE_EXTRACTION", testDay),
+    ]);
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(2);
+    const first = results.find(result => result.status === "reserved")!;
+    const settled = await Promise.all([
+      aiUsage.completeAiUsageReservation(first.reservationId),
+      aiUsage.completeAiUsageReservation(first.reservationId),
+    ]);
+    expect(settled.sort()).toEqual([false, true]);
+    const rows = await prisma.aiUsageDaily.findMany({ where: { userId } });
+    expect(rows.reduce((count, row) => count + row.remaining, 0)).toBe(7);
+    expect(rows.every(row => row.inFlight === 0)).toBe(true);
+  });
+
+  it("reclaims an expired lease on the next reserve and rejects a late settlement", async () => {
+    const userId = await createTestUser();
+    const expired = await reserveOrFail(userId, "JOB_ANALYSIS");
+    const later = new Date(testDay.getTime() + 60_001);
+    const next = await aiUsage.reserveAiUsage(userId, "INTERVIEW_PREP", later);
+    expect(next.status).toBe("reserved");
+    expect(await aiUsage.completeAiUsageReservation(expired)).toBe(false);
+    expect(await prisma.aiUsageDaily.findFirstOrThrow({
+      where: { userId, quota: "JOB_ANALYSIS" },
+    })).toMatchObject({ remaining: 3, inFlight: 0 });
+    expect(await prisma.aiUsageConcurrency.findUniqueOrThrow({
+      where: { userId },
+    })).toMatchObject({ activeRequests: 1 });
+  });
+
+  it("shares extraction allowance and resets at midnight UTC independently of guidance", async () => {
+    const userId = await createTestUser();
+    for (const feature of ["PROFILE_EXTRACTION", "RESUME_EXTRACTION", "PROFILE_EXTRACTION"] as const) {
+      const reservation = await reserveOrFail(userId, feature);
+      expect(await aiUsage.completeAiUsageReservation(reservation)).toBe(true);
+    }
+    const midnight = new Date("2026-08-17T00:00:00.000Z");
+    const prior = new Date(midnight.getTime() - 1);
+    expect(await aiUsage.reserveAiUsage(userId, "RESUME_EXTRACTION", prior))
+      .toMatchObject({ status: "rejected", reason: "DAILY_LIMIT" });
+    expect(await aiUsage.reserveAiUsage(userId, "RESUME_EXTRACTION", midnight))
+      .toMatchObject({ status: "reserved" });
   });
 });

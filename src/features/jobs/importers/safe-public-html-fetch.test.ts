@@ -198,6 +198,30 @@ describe("safe public HTML fetch", () => {
     expect(isPublicIpAddress("93.184.216.34")).toBe(true);
   });
 
+  it("confines IPv6 to ordinary public unicast addresses, including on mixed DNS answers", async () => {
+    for (const address of ["64:ff9b::1", "64:ff9b:1::1", "100:0:0:1::1", "2001::1", "2002::1", "fec0::1"]) {
+      expect(isPublicIpAddress(address), address).toBe(false);
+    }
+    const requestPublicHtml = vi.fn();
+    await expect(fetchSafePublicHtml(new URL("https://careers.example/job"), {
+      requestPublicHtml,
+      resolveHostname: async () => [publicAddress, { address: "fc00::1", family: 6 }],
+    })).rejects.toMatchObject({ code: "UNSAFE_URL" });
+    expect(requestPublicHtml).not.toHaveBeenCalled();
+  });
+
+  it("follows at most three separately checked HTML redirects", async () => {
+    const requestPublicHtml = vi.fn(async () => ({
+      body: new Uint8Array(), headers: { location: "/next" }, statusCode: 302,
+    }));
+    const resolveHostname = vi.fn(async () => [publicAddress]);
+    await expect(fetchSafePublicHtml(new URL("https://careers.example/job"), {
+      requestPublicHtml, resolveHostname,
+    })).rejects.toMatchObject({ code: "TOO_MANY_REDIRECTS" });
+    expect(requestPublicHtml).toHaveBeenCalledTimes(4);
+    expect(resolveHostname).toHaveBeenCalledTimes(4);
+  });
+
   it("rejects a hostname that resolves to a private address before requesting it", async () => {
     let requestCount = 0;
     await expect(

@@ -1,0 +1,44 @@
+/* Keep the mapping ahead of the rows and confirmation last in keyboard order. */
+.review {
+  display: grid;
+  gap: 16px 24px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.review > * { min-width: 0; }
+
+@media (min-width: 731px) {
+  .review {
+    grid-template-columns: minmax(0, 1fr) max(31%, 16rem);
+    grid-template-rows: auto auto 1fr;
+  }
+  .rail { grid-area: 1/2; }
+  .rows { grid-area: 1/1/-1/2; }
+  .actions { grid-area: 2/2; }
+}
+
+.row {
+  min-width: 0;
+  padding: clamp(16px, 1.7vw, 24px);
+  background: var(--card);
+  border-radius: var(--radius-lg);
+}
+
+article.row { padding-block: 12px; }
+
+.row summary,
+.rail summary {
+  width: fit-content;
+  padding-block: 7px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--accent-foreground);
+}
+
+.row summary:hover,
+.rail summary:hover { text-decoration: underline; }
+
+@media (pointer: coarse) {
+  .row summary,
+  .rail summary { min-height: 44px; padding-block: 11px; }
+}

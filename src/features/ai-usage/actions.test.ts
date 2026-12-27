@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   analyzeJobDescription: vi.fn(),
@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => ({
   reserveUsage: vi.fn(),
 }));
 
+vi.mock("@/lib/writes", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/writes")>(),
+  readDraft: () => "test-id",
+}));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
 vi.mock("@/features/auth/require-user", () => ({
@@ -50,15 +54,22 @@ vi.mock("@/features/profiles/ai-service", () => ({
   extractProfileSuggestionsFromResumeText: mocks.extractProfile,
 }));
 vi.mock("@/features/profiles/resume-import", () => ({
+  ResumeImportError: class ResumeImportError extends Error {},
   extractResumeTextFromUploadFile: mocks.extractResumeText,
 }));
 vi.mock("@/server/db/prisma", () => ({
   prisma: {
+    $transaction: (run: (tx: object) => unknown) => run({
+      $queryRaw: async () => [{ id: "job_owned" }],
+      job: { findFirst: mocks.jobFindFirst },
+      userProfile: { findUnique: mocks.profileFindUnique },
+    }),
     job: { findFirst: mocks.jobFindFirst },
     userProfile: { findUnique: mocks.profileFindUnique },
   },
 }));
 
+import { analysisRevision, guidanceRevision } from "@/features/job-analysis/revision";
 import { analyzeJobDescription } from "@/features/job-analysis/actions";
 import { analyzeJobMatch } from "@/features/job-match/actions";
 import { generateInterviewPrep } from "@/features/interview-prep/actions";
@@ -89,6 +100,7 @@ const ownedJob = {
   description:
     "A sufficiently detailed job description for analysis that is deliberately longer than eighty characters.",
   analysis: {
+    id: "analysis", updatedAt: new Date(0), sourceDescriptionHash: null,
     summary: "Summary",
     requiredSkills: [],
     preferredSkills: [],
@@ -100,6 +112,7 @@ const ownedJob = {
 
 const profile = {
   id: "profile_owned",
+  updatedAt: new Date(0),
   targetTitle: null,
   yearsOfExperience: null,
   skills: [],
@@ -109,9 +122,20 @@ const profile = {
   workPreferences: [],
 };
 
+function guidanceForm() {
+  return formData({
+    jobId: ownedJob.id,
+    revision: guidanceRevision("user_authenticated", ownedJob, profile),
+  });
+}
+
 describe("AI action quota boundaries", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    vi.stubEnv("OPENAI_API_KEY", "mock");
+    vi.stubEnv("OPENAI_MODEL", "mock");
+    vi.stubEnv("NEXTAUTH_SECRET", "test-only");
     mocks.requireUser.mockResolvedValue({ id: "user_authenticated" });
     mocks.reserveUsage.mockResolvedValue(rejectedDailyQuota);
     mocks.jobFindFirst.mockResolvedValue(ownedJob);
@@ -126,6 +150,7 @@ describe("AI action quota boundaries", () => {
       {},
       formData({
         jobId: "job_owned",
+        revision: analysisRevision("user_authenticated", ownedJob),
         userId: "user_other",
         usageCount: "0",
       }),
@@ -140,7 +165,7 @@ describe("AI action quota boundaries", () => {
   });
 
   it("rejects job matching before OpenAI", async () => {
-    const state = await analyzeJobMatch({}, formData({ jobId: "job_owned" }));
+    const state = await analyzeJobMatch({}, guidanceForm());
 
     expect(mocks.reserveUsage).toHaveBeenCalledWith(
       "user_authenticated",
@@ -153,7 +178,7 @@ describe("AI action quota boundaries", () => {
   it("rejects interview prep before OpenAI", async () => {
     const state = await generateInterviewPrep(
       {},
-      formData({ jobId: "job_owned" }),
+      guidanceForm(),
     );
 
     expect(mocks.reserveUsage).toHaveBeenCalledWith(
@@ -165,7 +190,7 @@ describe("AI action quota boundaries", () => {
   });
 
   it("rejects saved-profile extraction before OpenAI", async () => {
-    const state = await extractProfileDetails({});
+    const state = await extractProfileDetails("draft", profile.updatedAt.toISOString());
 
     expect(mocks.reserveUsage).toHaveBeenCalledWith(
       "user_authenticated",
@@ -178,7 +203,7 @@ describe("AI action quota boundaries", () => {
   it("rejects resume extraction before OpenAI", async () => {
     const resume = new File(["resume"], "resume.txt", { type: "text/plain" });
     const state = await importResumeText(
-      {},
+      "draft",
       formData({ resumeFile: resume }),
     );
 
@@ -204,7 +229,8 @@ describe("AI action quota boundaries", () => {
       warnings: [],
     });
 
-    await analyzeJobMatch({}, formData({ jobId: "job_owned" }));
+    const result = await analyzeJobMatch({}, guidanceForm());
+    expect(result.report?.warnings[0]).toMatch(/unknown/);
 
     expect(mocks.analyzeJobMatch).toHaveBeenCalledOnce();
     expect(mocks.completeUsage).toHaveBeenCalledWith("reservation_1");
@@ -213,11 +239,40 @@ describe("AI action quota boundaries", () => {
 
   it("releases a reservation when the provider fails or times out", async () => {
     mocks.reserveUsage.mockResolvedValue(reservedUsage);
+    mocks.releaseUsage.mockResolvedValue(true);
     mocks.analyzeJobMatch.mockRejectedValue(new Error("provider timeout"));
 
-    await analyzeJobMatch({}, formData({ jobId: "job_owned" }));
+    await analyzeJobMatch({}, guidanceForm());
 
     expect(mocks.completeUsage).not.toHaveBeenCalled();
     expect(mocks.releaseUsage).toHaveBeenCalledWith("reservation_1");
+  });
+
+  it("denies forged revisions and unavailable generation before reservation", async () => {
+    const forged = formData({ jobId: ownedJob.id, revision: "another account" });
+    for (const action of [analyzeJobMatch, analyzeJobDescription, generateInterviewPrep]) {
+      expect((await action({}, forged)).refreshRequired).toBe(true);
+    }
+    vi.stubEnv("OPENAI_API_KEY", "");
+    expect((await analyzeJobMatch({}, guidanceForm())).formError).toMatch(/unavailable/);
+    expect(mocks.reserveUsage).not.toHaveBeenCalled();
+  });
+
+  it.each(["complete", "release"])("blocks false and thrown %s settlements", async operation => {
+    mocks.reserveUsage.mockResolvedValue(reservedUsage);
+    mocks.analyzeJobDescription.mockResolvedValue({ analysis: {}, usage: {} });
+    const settle = operation === "complete" ? mocks.completeUsage : mocks.releaseUsage;
+    if (operation === "release") mocks.analyzeJobDescription.mockRejectedValue(new Error("private marker"));
+    settle.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("private marker"));
+    const form = formData({ jobId: ownedJob.id, revision: analysisRevision("user_authenticated", ownedJob) });
+    for (let index = 0; index < 2; index++) {
+      const result = await analyzeJobDescription({}, form);
+      expect(result.formError).toMatch(/verify AI usage/);
+      expect(result.refreshRequired).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("private marker");
+    }
+    expect(settle).toHaveBeenCalledTimes(2);
+    expect(operation === "complete" ? mocks.releaseUsage : mocks.completeUsage).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 });

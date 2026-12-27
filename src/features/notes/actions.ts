@@ -1,103 +1,49 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-
 import { requireUser } from "@/features/auth/require-user";
+import {
+  reviewAgain, saved, stale, version, writeChild, type WriteResult,
+} from "@/features/jobs/form-writes";
 import { createNoteSchema, deleteNoteSchema } from "@/features/notes/schemas";
-import { prisma } from "@/server/db/prisma";
+import { formFields } from "@/lib/form-fields";
+import { readDraft } from "@/lib/writes";
 
-export type CreateNoteActionState = {
-  fieldErrors?: {
-    body?: string[];
-  };
-  formError?: string;
-};
+export type CreateNoteActionState = WriteResult & { fieldErrors?: { body?: string[] } };
+export type DeleteNoteActionState = WriteResult;
 
 export async function createNote(
-  _previousState: CreateNoteActionState,
-  formData: FormData,
+  _previous: CreateNoteActionState, form: FormData,
 ): Promise<CreateNoteActionState> {
-  const user = await requireUser();
+  const { id: userId } = await requireUser();
+  const parsed = createNoteSchema.safeParse(formFields(form, createNoteSchema));
+  if (!parsed.success) return { fieldErrors: parsed.error.flatten().fieldErrors };
+  const { jobId, body } = parsed.data;
+  const id = readDraft(form.get("draftToken"), userId, "note", jobId);
+  if (!id || form.get("intent") !== "create-note") return stale;
 
-  const parsedInput = createNoteSchema.safeParse({
-    jobId: formData.get("jobId"),
-    body: formData.get("body"),
+  return writeChild(userId, jobId, form, async (tx) => {
+    const existing = await tx.note.findFirst({
+      where: { id, jobId, userId, job: { userId } }, select: { body: true },
+    });
+    if (existing) return existing.body === body ? saved : stale;
+    if (form.has("checkOnly")) return reviewAgain;
+    await tx.note.create({ data: { id, userId, jobId, body } });
+    return saved;
   });
-
-  if (!parsedInput.success) {
-    return {
-      fieldErrors: parsedInput.error.flatten().fieldErrors,
-    };
-  }
-
-  const job = await prisma.job.findFirst({
-    where: {
-      id: parsedInput.data.jobId,
-      userId: user.id,
-    },
-    select: {
-      id: true,
-    },
-  });
-
-  if (!job) {
-    return {
-      formError: "This job could not be found.",
-    };
-  }
-
-  await prisma.note.create({
-    data: {
-      jobId: job.id,
-      userId: user.id,
-      body: parsedInput.data.body,
-    },
-  });
-
-  revalidatePath(`/jobs/${job.id}`);
-
-  return {};
 }
 
-export type DeleteNoteActionState = {
-  formError?: string;
-};
-
 export async function deleteNote(
-  _previousState: DeleteNoteActionState,
-  formData: FormData,
+  _previous: DeleteNoteActionState, form: FormData,
 ): Promise<DeleteNoteActionState> {
-  const user = await requireUser();
-
-  const parsedInput = deleteNoteSchema.safeParse({
-    jobId: formData.get("jobId"),
-    noteId: formData.get("noteId"),
+  const { id: userId } = await requireUser();
+  const parsed = deleteNoteSchema.safeParse(formFields(form, deleteNoteSchema));
+  const updatedAt = version(form, "delete-note");
+  if (!parsed.success || !updatedAt) return stale;
+  const { noteId: id, jobId } = parsed.data;
+  return writeChild(userId, jobId, form, async (tx) => {
+    const { count } = await tx.note.deleteMany({
+      where: { id, jobId, userId, job: { userId }, updatedAt },
+    });
+    return count === 1 ? saved : stale;
   });
-
-  if (!parsedInput.success) {
-    return {
-      formError: "This note could not be deleted.",
-    };
-  }
-
-  const deleteResult = await prisma.note.deleteMany({
-    where: {
-      id: parsedInput.data.noteId,
-      jobId: parsedInput.data.jobId,
-      userId: user.id,
-      job: {
-        userId: user.id,
-      },
-    },
-  });
-
-  if (deleteResult.count === 0) {
-    return {
-      formError: "This note could not be found.",
-    };
-  }
-
-  revalidatePath(`/jobs/${parsedInput.data.jobId}`);
-
-  return {};
 }

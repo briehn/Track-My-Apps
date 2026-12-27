@@ -2,14 +2,15 @@ import {
   normalizeTargetTitleToPredefinedOption,
   TARGET_TITLE_OTHER_OPTION,
 } from "@/features/profiles/options";
-import type { ProfileFormValues } from "@/features/profiles/components/profile-form-fields";
+import { changedFields, type ProfileDraft } from "./draft";
 import type { ProfileExtractionSuggestion } from "@/features/profiles/schemas";
 
 export function mergeProfileExtractionSuggestionsIntoFormValues(
-  currentValues: ProfileFormValues,
+  currentValues: ProfileDraft,
   suggestions: ProfileExtractionSuggestion,
-): ProfileFormValues {
-  const nextValues: ProfileFormValues = {
+  fileText?: string,
+): ProfileDraft {
+  const nextValues: ProfileDraft = {
     ...currentValues,
   };
 
@@ -55,5 +56,21 @@ export function mergeProfileExtractionSuggestionsIntoFormValues(
     nextValues.workPreferences = suggestions.workPreferences;
   }
 
+  if (fileText) nextValues.resumeText = fileText;
+
   return nextValues;
+}
+
+export function reviewPatch(
+  start: ProfileDraft,
+  current: ProfileDraft,
+  suggestions: ProfileExtractionSuggestion | undefined,
+  fileText: string | undefined,
+) {
+  const next = suggestions
+    ? mergeProfileExtractionSuggestionsIntoFormValues(current, suggestions, fileText)
+    : { ...current, resumeText: fileText ?? current.resumeText };
+  const fields = changedFields(current, next);
+  const collisions = changedFields(start, current).filter((field) => fields.includes(field));
+  return { fields, collisions, next };
 }

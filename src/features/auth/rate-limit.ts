@@ -1,5 +1,6 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
+import { isIP } from "node:net";
 
 export const AUTH_RATE_LIMIT_MESSAGE =
   "Too many authentication requests. Please try again later.";
@@ -49,6 +50,7 @@ type InMemoryRateLimitEntry = {
 };
 
 const inMemoryRateLimitState = new Map<string, InMemoryRateLimitEntry>();
+let nextSweep = 0;
 const ratelimiterCache = new Map<AuthRateLimitPolicy["id"], Ratelimit>();
 const loggedWarnings = new Set<string>();
 
@@ -98,7 +100,7 @@ export function getClientIpFromHeaders(headers: Headers) {
       continue;
     }
 
-    if (candidate.length > 100) {
+    if (candidate.length > 100 || !isIP(candidate)) {
       continue;
     }
 
@@ -133,6 +135,13 @@ export function consumeInMemoryRateLimit(
   policy: AuthRateLimitPolicy,
   now = Date.now(),
 ): AuthRateLimitCheckResult {
+  // Release old IP keys even when that visitor never returns.
+  if (now >= nextSweep) {
+    for (const [id, entry] of inMemoryRateLimitState) {
+      if (entry.reset <= now) inMemoryRateLimitState.delete(id);
+    }
+    nextSweep = now + policy.windowMs;
+  }
   const existingEntry = inMemoryRateLimitState.get(key);
 
   if (!existingEntry || existingEntry.reset <= now) {
@@ -192,6 +201,8 @@ export async function checkAuthRateLimit(options: {
   try {
     const ratelimiter = getRatelimiter(policy);
     const result = await ratelimiter.limit(key);
+    // The SDK reports success on timeout. Apply the same fallback as other outages.
+    if (result.reason === "timeout") throw new Error("Rate limit store timeout");
 
     return {
       success: result.success,

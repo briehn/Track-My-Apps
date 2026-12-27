@@ -11,11 +11,7 @@ import {
   type JobImportDuplicateWarning,
 } from "@/features/jobs/importers/duplicate-detection";
 import type { JobImportResult, JobImportWarning } from "@/features/jobs/importers/types";
-import {
-  createJobSchema,
-  type CreateJobInput,
-  type JobImportSeed,
-} from "@/features/jobs/schemas";
+import { type JobImportSeed } from "@/features/jobs/schemas";
 
 type ExistingJobForDuplicateDetection = {
   company: string;
@@ -89,7 +85,8 @@ export async function prepareBulkJobUrlImport(
   const importedItems = await mapWithConcurrency(
     parsedUrls.entries,
     JOB_URL_IMPORT_CONCURRENCY,
-    async (submitted) => toBulkImportItem(submitted, await dependencies.importJob(submitted.submittedUrl)),
+    async (submitted) =>
+      toBulkImportItem(submitted, await dependencies.importJob(submitted.submittedUrl)),
   );
   const existingJobs = await dependencies.findExistingJobs();
   const firstLineByCanonicalUrl = new Map<string, number>();
@@ -120,47 +117,4 @@ export async function prepareBulkJobUrlImport(
     ignoredBlankLineCount: parsedUrls.ignoredBlankLineCount,
     items,
   };
-}
-
-export type BulkJobSaveItem = {
-  draft: Record<string, string | undefined>;
-  reviewId: string;
-};
-
-export type BulkJobSaveItemResult =
-  | { reviewId: string; status: "saved" }
-  | {
-      fieldErrors?: Record<string, string[] | undefined>;
-      message: string;
-      reviewId: string;
-      status: "failure";
-    };
-
-export async function saveBulkJobUrlImports(
-  items: BulkJobSaveItem[],
-  persistJob: (input: CreateJobInput) => Promise<void>,
-): Promise<BulkJobSaveItemResult[]> {
-  return mapWithConcurrency(items, JOB_URL_IMPORT_CONCURRENCY, async (item) => {
-      const parsedDraft = createJobSchema.safeParse(item.draft);
-
-      if (!parsedDraft.success) {
-        return {
-          fieldErrors: parsedDraft.error.flatten().fieldErrors,
-          message: "Review the highlighted fields before adding this job.",
-          reviewId: item.reviewId,
-          status: "failure" as const,
-        };
-      }
-
-      try {
-        await persistJob(parsedDraft.data);
-        return { reviewId: item.reviewId, status: "saved" as const };
-      } catch {
-        return {
-          message: "This job could not be added. Try again.",
-          reviewId: item.reviewId,
-          status: "failure" as const,
-        };
-      }
-    });
 }

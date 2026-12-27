@@ -1,3 +1,4 @@
+import { issueDraft } from "@/lib/writes";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -33,6 +34,7 @@ const nominalUrl = "https://jobs.gem.com/nominal/am9icG9zdDrl9lWhYeSFOCTw_muGyNc
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("NEXTAUTH_SECRET", "synthetic");
   mocks.canStartSingleJobUrlImport.mockResolvedValue(true);
   mocks.findMany.mockResolvedValue([]);
   mocks.importJobFromUrl.mockResolvedValue({
@@ -62,7 +64,7 @@ beforeEach(() => {
 
 describe("importJobUrlForCurrentUser", () => {
   it("passes the normal Gem URL unchanged through the single-import action and returns a review seed", async () => {
-    const result = await importJobUrlForCurrentUser(nominalUrl);
+    const result = await importJobUrlForCurrentUser(nominalUrl, issueDraft("current-user", "job"));
 
     expect(mocks.importJobFromUrl).toHaveBeenCalledWith(nominalUrl);
     expect(mocks.canStartSingleJobUrlImport).toHaveBeenCalledWith("current-user");
@@ -71,6 +73,7 @@ describe("importJobUrlForCurrentUser", () => {
       where: { userId: "current-user" },
     });
     expect(result).toEqual({
+      proof: expect.any(String),
       seed: {
         company: "Nominal",
         source: "Gem",
@@ -90,7 +93,7 @@ describe("importJobUrlForCurrentUser", () => {
   it("does not invoke the importer when the authenticated user exceeds the single-import limit", async () => {
     mocks.canStartSingleJobUrlImport.mockResolvedValueOnce(false);
 
-    const result = await importJobUrlForCurrentUser(nominalUrl);
+    const result = await importJobUrlForCurrentUser(nominalUrl, issueDraft("current-user", "job"));
 
     expect(result).toEqual({
       message: "URL imports are temporarily limited. Please try again in a minute.",
@@ -103,7 +106,7 @@ describe("importJobUrlForCurrentUser", () => {
   it("always scopes the limiter to requireUser rather than client input", async () => {
     mocks.requireUser.mockResolvedValueOnce({ id: "server-derived-user" });
 
-    await importJobUrlForCurrentUser(nominalUrl);
+    await importJobUrlForCurrentUser(nominalUrl, issueDraft("server-derived-user", "job"));
 
     expect(mocks.canStartSingleJobUrlImport).toHaveBeenCalledWith("server-derived-user");
   });
@@ -119,10 +122,12 @@ describe("importJobUrlForCurrentUser", () => {
 
     const result = await importJobUrlForCurrentUser(
       "https://job-boards.greenhouse.io/66degrees/jobs/6135129004",
+      issueDraft("current-user", "job"),
     );
 
     expect(result).toEqual({
-      message: "This job posting is no longer available. You can still enter the job manually if you previously applied to it.",
+      message:
+        "This job posting is no longer available. You can still enter the job manually if you previously applied to it.",
       success: false,
       unavailable: true,
     });

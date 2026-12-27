@@ -12,143 +12,51 @@ export type { JobFormFieldErrors, JobFormValues } from "@/features/jobs/job-form
 
 type JobFormFieldsProps = {
   errors?: JobFormFieldErrors;
-  defaultValues?: JobFormValues;
   idPrefix?: string;
-  values?: JobFormValues;
-  onValueChange?: (fieldName: JobFormFieldName, value: string) => void;
+  values: JobFormValues;
+  onValueChange: (fieldName: JobFormFieldName, value: string) => void;
 };
 
-function FieldError({ errors }: { errors?: string[] }) {
+function FieldError({ id, errors }: { id: string; errors?: string[] }) {
   if (!errors?.length) {
     return null;
   }
 
-  return <p className="mt-1 text-sm text-red-600">{errors[0]}</p>;
+  return <p id={id} className="mt-1 text-sm text-destructive">{errors[0]}</p>;
 }
 
 export function JobFormFields({
   errors,
-  defaultValues,
   idPrefix = "",
   values,
   onValueChange,
 }: JobFormFieldsProps) {
-  const isControlled = values !== undefined;
-  const getInputProps = (fieldName: JobFormFieldName) =>
-    isControlled
-      ? {
-          value: values[fieldName] ?? "",
-          onChange: (
-            event: ChangeEvent<
-              HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-            >,
-          ) => {
-            onValueChange?.(fieldName, event.currentTarget.value);
-          },
-        }
-      : { defaultValue: defaultValues?.[fieldName] };
-  const getFieldId = (fieldName: JobFormFieldName) => `${idPrefix}${fieldName}`;
+  function field(name: JobFormFieldName, label: string, props: React.ComponentProps<"input"> = {}) {
+    const id = idPrefix + name;
+    const error = errors?.[name];
+    const control = {
+      id,
+      name,
+      "aria-invalid": error?.length ? true : undefined,
+      "aria-describedby": error?.length ? id + "-error" : undefined,
+      value: values[name] ?? "",
+      onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+        onValueChange(name, event.currentTarget.value);
+      },
+    };
 
-  return (
-    <>
-      <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <label
-            htmlFor={getFieldId("company")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Company
-          </label>
-          <Input
-            id={getFieldId("company")}
-            name="company"
-            autoComplete="organization"
-            {...getInputProps("company")}
-          />
-          <FieldError errors={errors?.company} />
-        </div>
-
-        <div>
-          <label htmlFor={getFieldId("title")} className="text-sm font-medium text-slate-950">
-            Job title
-          </label>
-          <Input
-            id={getFieldId("title")}
-            name="title"
-            autoComplete="organization-title"
-            {...getInputProps("title")}
-          />
-          <FieldError errors={errors?.title} />
-        </div>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <label
-            htmlFor={getFieldId("location")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Location
-          </label>
-          <Input
-            id={getFieldId("location")}
-            name="location"
-            autoComplete="address-level2"
-            {...getInputProps("location")}
-          />
-          <FieldError errors={errors?.location} />
-        </div>
-
-        <div>
-          <label htmlFor={getFieldId("url")} className="text-sm font-medium text-slate-950">
-            Job URL
-          </label>
-          <Input
-            id={getFieldId("url")}
-            name="url"
-            type="url"
-            placeholder="https://..."
-            {...getInputProps("url")}
-          />
-          <FieldError errors={errors?.url} />
-        </div>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <label
-            htmlFor={getFieldId("remoteType")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Work mode
-          </label>
-          <select
-            id={getFieldId("remoteType")}
-            name="remoteType"
-            {...getInputProps("remoteType")}
-            className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-          >
+    return (
+      <div className="min-w-0">
+        <label htmlFor={id} className="text-sm font-semibold">{label}</label>
+        {name === "remoteType" ? (
+          <select {...control} className="folio-field mt-1">
             <option value="">Not specified</option>
             <option value="ONSITE">Onsite</option>
             <option value="HYBRID">Hybrid</option>
             <option value="REMOTE">Remote</option>
           </select>
-          <FieldError errors={errors?.remoteType} />
-        </div>
-
-        <div>
-          <label
-            htmlFor={getFieldId("employmentType")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Employment type
-          </label>
-          <select
-            id={getFieldId("employmentType")}
-            name="employmentType"
-            {...getInputProps("employmentType")}
-            className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-          >
+        ) : name === "employmentType" ? (
+          <select {...control} className="folio-field mt-1">
             <option value="">Not specified</option>
             <option value="FULL_TIME">Full-time</option>
             <option value="PART_TIME">Part-time</option>
@@ -156,110 +64,54 @@ export function JobFormFields({
             <option value="INTERNSHIP">Internship</option>
             <option value="TEMPORARY">Temporary</option>
           </select>
-          <FieldError errors={errors?.employmentType} />
-        </div>
+        ) : name === "description" ? (
+          <Textarea {...control} dir="auto" className="max-h-80 [field-sizing:content]" />
+        ) : (
+          <Input autoComplete="off" {...props} {...control} />
+        )}
+        <FieldError id={id + "-error"} errors={error} />
       </div>
+    );
+  }
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <div>
-          <label
-            htmlFor={getFieldId("salaryMin")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Salary min
-          </label>
-          <Input
-            id={getFieldId("salaryMin")}
-            name="salaryMin"
-            type="number"
-            min="0"
-            {...getInputProps("salaryMin")}
-          />
-          <FieldError errors={errors?.salaryMin} />
+  return (
+    <>
+      <fieldset className="grid min-w-0 grid-cols-1 gap-4 min-[731px]:grid-cols-2">
+        <legend className="folio-section mb-3">
+          The role <span className="folio-meta ml-1">Required</span>
+        </legend>
+        {field("company", "Company", { autoComplete: "organization", required: true })}
+        {field("title", "Job title", { autoComplete: "organization-title", required: true })}
+      </fieldset>
+      <fieldset className="min-w-0 space-y-4">
+        <legend className="folio-section mb-3 w-full border-t pt-5">
+          Posting details <span className="folio-meta ml-1">Optional</span>
+        </legend>
+        <div className="grid gap-4 min-[731px]:grid-cols-3">
+          {field("location", "Location", { autoComplete: "address-level2" })}
+          {field("remoteType", "Work mode")}
+          {field("employmentType", "Employment type")}
         </div>
-
-        <div>
-          <label
-            htmlFor={getFieldId("salaryMax")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Salary max
-          </label>
-          <Input
-            id={getFieldId("salaryMax")}
-            name="salaryMax"
-            type="number"
-            min="0"
-            {...getInputProps("salaryMax")}
-          />
-          <FieldError errors={errors?.salaryMax} />
+        <div className="grid gap-4 min-[731px]:grid-cols-2">
+          {field("url", "Job URL", { type: "url", placeholder: "https://…", spellCheck: false })}
+          {field("source", "Source", { placeholder: "Company website, referral…" })}
         </div>
-
-        <div>
-          <label
-            htmlFor={getFieldId("salaryCurrency")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Currency
-          </label>
-          <Input
-            id={getFieldId("salaryCurrency")}
-            name="salaryCurrency"
-            placeholder="USD"
-            {...getInputProps("salaryCurrency")}
-          />
-          <FieldError errors={errors?.salaryCurrency} />
+        <div className="grid gap-4 min-[731px]:grid-cols-3">
+          {field("salaryMin", "Salary min", { inputMode: "numeric" })}
+          {field("salaryMax", "Salary max", { inputMode: "numeric" })}
+          {field("salaryCurrency", "Currency", { placeholder: "USD", spellCheck: false })}
         </div>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <label
-            htmlFor={getFieldId("source")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Source
-          </label>
-          <Input
-            id={getFieldId("source")}
-            name="source"
-            placeholder="LinkedIn, company site"
-            {...getInputProps("source")}
-          />
-          <FieldError errors={errors?.source} />
+        {field("description", "Job description")}
+      </fieldset>
+      <fieldset className="min-w-0">
+        <legend className="folio-section mb-3 w-full border-t pt-5">
+          Job dates <span className="folio-meta ml-1">Optional</span>
+        </legend>
+        <div className="grid grid-cols-1 gap-4 min-[731px]:grid-cols-2">
+          {field("deadline", "Application deadline", { type: "date" })}
+          {field("followUpAt", "Job reminder", { type: "date" })}
         </div>
-
-        <div>
-          <label
-            htmlFor={getFieldId("deadline")}
-            className="text-sm font-medium text-slate-950"
-          >
-            Application deadline
-          </label>
-          <Input
-            id={getFieldId("deadline")}
-            name="deadline"
-            type="date"
-            {...getInputProps("deadline")}
-          />
-          <FieldError errors={errors?.deadline} />
-        </div>
-      </div>
-
-      <div>
-        <label
-          htmlFor={getFieldId("description")}
-          className="text-sm font-medium text-slate-950"
-        >
-          Job description
-        </label>
-        <Textarea
-          id={getFieldId("description")}
-          name="description"
-          {...getInputProps("description")}
-        />
-        <FieldError errors={errors?.description} />
-      </div>
+      </fieldset>
     </>
   );
 }

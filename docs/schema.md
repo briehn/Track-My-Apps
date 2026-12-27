@@ -1,273 +1,50 @@
-# Schema
+# Data model and ownership
 
-This document is the canonical data-model reference for the MVP. The goal is a normalized Prisma schema that supports a polished application tracker now and leaves room for AI-assisted analysis later.
+[Prisma schema](../prisma/schema.prisma) defines the current models, fields, enums, indexes and relations. [Migrations](../prisma/migrations/) record database changes. This guide explains how the application uses them.
 
-## Product Models
+## Ownership and deletion
 
-```prisma
-model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  name          String?
-  image         String?
-  emailVerified DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+| Record | Ownership and lifetime |
+| --- | --- |
+| `User`, `Account`, `Session`, `VerificationToken` | Auth.js uses the Prisma adapter. Product records belong to the internal user ID. Account and session rows cascade with that user. Verification tokens have no user foreign key. |
+| `UserProfile` | Optional, unique per user. Stores approved career fields and optional resume text. The schema has no file attachment or separate suggestion history. |
+| `Job` | One user's application. An archive retains related data and can hold one previous status. [Deletion](../src/features/jobs/actions.ts) requires explicit confirmation and an owner-scoped write. |
+| `Note`, `JobContact` | Each belongs to a user and a job. Contact outreach state, last contact and follow-up dates are independent of application dates. |
+| `ImportReceipt` | The key combines user, operation and row. A receipt stores the request digest, created IDs keyed by source line and expiry. User deletion cascades. Job deletion leaves replay protection intact. |
+| `JobAnalysis` | Optional, unique by job ID. Access follows the owned job. Reanalysis updates the same record and its server-only source digest. |
+| `JobAnalysisRun`, `JobMatchRun` | User and job references identify usage history. These rows do not contain the generated reports. |
 
-  profile       UserProfile?
-  jobs          Job[]
-  notes         Note[]
-  contacts      JobContact[]
-  analysisRuns  JobAnalysisRun[]
-  matchRuns     JobMatchRun[]
-}
+Foreign keys independently check that the user and job exist. They cannot guarantee the job belongs to that user. Derive the owner from the session, verify the parent before insertion and scope child access to both. See [contact scope](../src/features/contacts/queries.ts) and [note actions](../src/features/notes/actions.ts).
 
-model UserProfile {
-  id                 String      @id @default(cuid())
-  userId             String      @unique
-  targetTitle        String?
-  locationPreference String?
-  workPreferences    RemoteType[] @default([])
-  yearsOfExperience  ExperienceRange?
-  skills             String[]    @default([])
-  experienceSummary  String?
-  resumeText         String?
-  portfolioUrl       String?
-  githubUrl          String?
-  linkedinUrl        String?
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
+Deleting a job cascades to notes, contacts, analysis and both job run tables. It leaves per-user quotas intact. Deleting a user also cascades to the profile, jobs and usage records. Revisit cascades before introducing sharing or retention requirements.
 
-  user               User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-}
+[Import receipts](../prisma/migrations/20261226000000_add_import_receipt/migration.sql) are additive and require no backfill. The review authorizes writes for 30 minutes. Matching receipts can reconcile results for 24 hours. Expired receipts are ignored. Each new import transaction that commits for that owner prunes up to 100 expired rows, potentially once per successful bulk line. Lookups and full replays do not prune. Inactive owners can retain expired rows indefinitely. They contain no source text. Expand the schema before switching writers and drain old writers. On downgrade disable incompatible confirmations, retain the table and preserve newer edits.
 
-model Job {
-  id              String            @id @default(cuid())
-  userId          String
-  company         String
-  title           String
-  location        String?
-  remoteType      RemoteType?
-  employmentType  EmploymentType?
-  source          String?
-  url             String?
-  salaryMin       Int?
-  salaryMax       Int?
-  salaryCurrency  String?
-  description     String?
-  status          ApplicationStatus @default(SAVED)
-  deadline        DateTime?
-  appliedAt       DateTime?
-  followUpAt      DateTime?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+## Domain rules
 
-  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  notes           Note[]
-  contacts        JobContact[]
-  analysis        JobAnalysis?
-  analysisRuns    JobAnalysisRun[]
-  matchRuns       JobMatchRun[]
+- [Job forms](../src/features/jobs/schemas.ts) require a company and title, each containing a letter from any script. Salary bounds are nonnegative integers. The minimum cannot exceed the maximum. New and changed deadlines, job and contact follow-ups and last-contact days use UTC midnight. Unchanged historical timestamps keep their stored precision and display their UTC day. Job, profile and contact links use [HTTP or HTTPS validation](../src/lib/url.ts). Importing a URL requires additional [network checks](architecture.md#imports-and-exports).
+- Jobs start at `SAVED` by default. Only an ordinary change from another active stage into `APPLIED` sets a missing `appliedAt`. Imports and restores preserve the original value, including null. The active list includes every status except `ARCHIVED`, including `REJECTED`.
+- [Archive history](../prisma/migrations/20261226010000_add_previous_status/migration.sql) adds nullable `Job.previousStatus`. PostgreSQL permits a value only on an archived row and excludes `ARCHIVED` as the prior stage. New archives capture the preceding stage. Restoration clears it. Imported archives and older archives with no history remain unknown.
+- [Profile validation](../src/features/profiles/schemas.ts) allows an unselected target, predefined titles and Other with a required custom title, freeform location, a structured experience range, deduplicated work preferences and skills split on commas or newlines. [Contact validation](../src/features/contacts/schemas.ts) constrains contact types and outreach states. Contact details are entered manually.
 
-  @@index([userId])
-  @@index([userId, status])
-  @@index([userId, createdAt])
-}
+## AI usage
 
-model Note {
-  id        String   @id @default(cuid())
-  userId    String
-  jobId     String
-  body      String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+[Policy](../src/features/ai-usage/policy.ts) assigns five actions to three daily allowances per user, including in development.
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+| Quota per UTC day | Actions | Result in the application |
+| --- | --- | --- |
+| `JOB_ANALYSIS` · 3 | Analyze a saved job description | [Analysis](../src/features/job-analysis/actions.ts) saves structured fields and a run with optional model and token metadata. |
+| `CAREER_GUIDANCE` · 5 shared | [Match](../src/features/job-match/actions.ts) and [interview prep](../src/features/interview-prep/actions.ts) both need saved analysis. Match also requires a profile. | Reports are transient. Both actions record a `JobMatchRun` in production after checking the saved inputs again. |
+| `PROFILE_EXTRACTION` · 3 shared | [Extract suggestions](../src/features/profiles/actions.ts) from saved resume text or an uploaded file | Users review and apply suggestions before saving a profile. |
 
-  @@index([userId])
-  @@index([jobId])
-}
+[Analysis provenance](../prisma/migrations/20261226020000_add_analysis_source_hash/migration.sql) adds nullable `JobAnalysis.sourceDescriptionHash`. The [versioned SHA-256 digest](../src/features/job-analysis/staleness.ts) uses the normalized text sent for analysis. Missing and unsupported versions mean unknown. A changed or removed description makes a known result stale. Never infer a source from the current job or its update time.
 
-model JobContact {
-  id              String         @id @default(cuid())
-  userId          String
-  jobId           String
-  name            String
-  title           String?
-  company         String?
-  profileUrl      String?
-  email           String?
-  contactType     JobContactType
-  relevanceNotes  String?
-  outreachStatus  OutreachStatus @default(NOT_CONTACTED)
-  lastContactedAt DateTime?
-  followUpAt      DateTime?
-  notes           String?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+[Quota enforcement](../src/features/ai-usage/quota.ts) uses PostgreSQL transactions. Before the provider call, reserve a unit on `AiUsageDaily` (unique by user, quota and UTC day), claim the user's single `AiUsageConcurrency` slot and create a pending `AiUsageReservation`. The reservation records feature and lifecycle metadata only.
 
-  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  job             Job            @relation(fields: [jobId], references: [id], onDelete: Cascade)
+Completion consumes the unit and frees the slot. Release refunds the unit on generation failure. Only pending reservations can settle. The [client](../src/features/ai-usage/openai-client.ts) disables retries and uses a 30-second timeout. A later reservation attempt for the same user reclaims expired 60-second leases. Quota settlement precedes the analysis save, so a persistence failure can still consume a unit.
 
-  @@index([userId])
-  @@index([jobId])
-  @@index([userId, followUpAt])
-}
+## Upgrade and recovery
 
-model JobAnalysis {
-  id               String   @id @default(cuid())
-  jobId            String   @unique
-  summary          String?
-  requiredSkills   String[]
-  preferredSkills  String[]
-  responsibilities String[]
-  keywords         String[]
-  seniorityLevel   String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+Drain incompatible writers before enabling the new behavior. Apply the two additive migrations in order after the receipt migration, verify migration status, the archive check and row counts, then enable clients generated from the expanded schema. Neither column has a default or backfill. If interrupted, inspect the migration ledger and actual columns before resuming. Each expansion is a single PostgreSQL statement.
 
-  job              Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-}
-
-model JobAnalysisRun {
-  id           String   @id @default(cuid())
-  userId       String
-  jobId        String
-  model        String?
-  inputTokens  Int?
-  outputTokens Int?
-  totalTokens  Int?
-  createdAt    DateTime @default(now())
-
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  job          Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-
-  @@index([userId, createdAt])
-  @@index([jobId])
-}
-
-model JobMatchRun {
-  id        String   @id @default(cuid())
-  userId    String
-  jobId     String
-  createdAt DateTime @default(now())
-
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-
-  @@index([userId, createdAt])
-  @@index([jobId])
-}
-
-enum ApplicationStatus {
-  SAVED
-  APPLIED
-  INTERVIEWING
-  OFFER
-  REJECTED
-  ARCHIVED
-}
-
-enum RemoteType {
-  ONSITE
-  HYBRID
-  REMOTE
-}
-
-enum ExperienceRange {
-  ZERO_TO_ONE
-  ONE_TO_TWO
-  THREE_TO_FIVE
-  SIX_TO_NINE
-  TEN_PLUS
-}
-
-enum EmploymentType {
-  FULL_TIME
-  PART_TIME
-  CONTRACT
-  INTERNSHIP
-  TEMPORARY
-}
-
-enum JobContactType {
-  RECRUITER
-  HIRING_MANAGER
-  ENGINEER
-  CONNECTION
-  LEADERSHIP
-  OTHER
-}
-
-enum OutreachStatus {
-  NOT_CONTACTED
-  CONTACTED
-  RESPONDED
-  FOLLOW_UP_NEEDED
-  CLOSED
-}
-```
-
-## Authentication Models
-
-If the app uses Auth.js or NextAuth with the Prisma adapter, add the standard auth models required by the selected provider setup, such as `Account`, `Session`, `VerificationToken`, and possibly `Authenticator`.
-
-Keep authentication tables conceptually separate from product tables. The product domain should depend on the authenticated `User.id`, not on provider-specific account records.
-
-## Ownership Rules
-
-User-owned data is the central security boundary.
-
-- `Job.userId` defines the owner of a saved job.
-- `UserProfile.userId` defines the owner of the canonical profile and enforces one profile per user.
-- `Note.userId` defines the owner of a note and should match the owner of the related job.
-- `JobContact.userId` defines the owner of a manually saved contact and must match the owner of its related job.
-- `JobAnalysis` is owned through its required one-to-one `Job` relation.
-- `JobAnalysisRun` and `JobMatchRun` are owned through both `userId` and the related `jobId`, and should only ever be created from authenticated server-side flows.
-- Every query that reads or mutates profiles, jobs, notes, contacts, or analysis must be scoped by the authenticated user's id.
-- Authentication proves who the user is. Authorization still needs explicit ownership checks in queries and server actions.
-
-For note/contact creation, validate both `jobId` and ownership before inserting. Contact edits, status updates, and deletions must scope both the contact and its related job to the authenticated user. For profile saves, derive `userId` only from the authenticated session. Do not trust a submitted `userId` from form data.
-
-## Cascades
-
-The schema uses cascade deletes from `User` to `UserProfile`, `Job`, `Note`, `JobContact`, `JobAnalysisRun`, and `JobMatchRun`, and from `Job` to `Note`, `JobContact`, `JobAnalysis`, `JobAnalysisRun`, and `JobMatchRun`.
-
-This is appropriate for MVP because the data is personal workspace data. If the product later adds team accounts, audit logs, or shared jobs, deletion rules should be revisited before shipping those features.
-
-## Indexes
-
-The MVP indexes support the first expected access patterns:
-
-- `@@index([userId])` for owner-scoped queries.
-- `@@index([userId, status])` for dashboard counts and status filtering.
-- `@@index([userId, createdAt])` for recent jobs.
-- `@@index([jobId])` on notes for loading the job detail page.
-- `@@index([jobId])` on contacts for loading the Job Details networking card, and `@@index([userId, followUpAt])` for a future owner-scoped contact reminder view.
-- `@@index([userId, createdAt])` on AI usage-run tables for efficient daily per-user limit checks.
-- `@@index([jobId])` on AI usage-run tables for job-scoped drill-in or cleanup operations.
-- `@unique` on `UserProfile.userId` for one canonical profile lookup per authenticated user.
-
-Avoid adding speculative indexes until real queries require them.
-
-## Validation Notes
-
-Use Zod schemas at server-action and route-handler boundaries. Prisma types describe stored data, but they do not replace input validation.
-
-Important validation cases:
-
-- Optional profile text fields should trim empty strings to `undefined`.
-- Profile target titles should come from a predefined list, with an explicit `Other` path for uncommon roles.
-- Profile `locationPreference` should stay globally usable, so suggested phrases are appropriate while the stored field remains freeform text.
-- Profile `workPreferences` should validate as a deduped `RemoteType[]`.
-- `yearsOfExperience` should validate as an `ExperienceRange` enum value when provided.
-- Profile `skills` input should normalize comma/newline text into a deduped `String[]`.
-- Profile URLs should be validated when provided.
-- Required job fields: `company`, `title`.
-- URL format for `url` when provided.
-- Salary ranges where `salaryMin <= salaryMax` when both are provided.
-- Status transitions should use `ApplicationStatus`, not arbitrary strings.
-- Contact type and outreach state should use `JobContactType` and `OutreachStatus`, not arbitrary strings.
-- Contact profile URLs must be optional but restricted to safe HTTP(S) URLs; contact emails are manually entered only.
-- Date fields should be parsed and normalized intentionally before persistence.
+Keep both columns, receipts and saved data during application rollback. Retain the guarded writers or freeze stage changes, analysis generation and incompatible import confirmations, including old server instances. A legacy writer can archive without history or replace analysis without updating the digest. The archive constraint alone cannot prevent these cases. Use read-only access for older code or limit its privileges to compatible operations. Resume only after verifying the writer versions. Never replace newer user edits with a pre-upgrade snapshot.

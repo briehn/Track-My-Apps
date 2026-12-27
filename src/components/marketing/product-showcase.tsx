@@ -1,34 +1,52 @@
+"use client";
+
 import Image from "next/image";
-import { CalendarDays, ListChecks, NotebookPen } from "lucide-react";
+import { useState } from "react";
 
-import { SectionHeading } from "@/components/marketing/section-heading";
-
-const outcomes = [
-  { icon: ListChecks, title: "Know each role’s status", description: "Saved, applied, interviewing, offer, rejected, or archived—without maintaining formulas." },
-  { icon: CalendarDays, title: "Protect the next step", description: "Keep application deadlines and follow-up dates attached to the job they belong to." },
-  { icon: NotebookPen, title: "Keep the useful context", description: "Store notes from recruiter calls, interviews, and your own research with the role." },
+const examples = [
+  {
+    name: "Check dates", file: "agenda",
+    alt: "Juniper’s application closes today. Blair Finch at Harbor is overdue for a follow-up.",
+    caption: "Application deadlines, job reminders and contact follow-ups stay separate.",
+  },
+  {
+    name: "Compare jobs", file: "roles",
+    alt: "Two Harbor applications have different locations, stages and deadlines.",
+    caption: "Compare roles by location, stage and next date, even at the same company.",
+  },
+  {
+    name: "Review notes", file: "notes",
+    alt: "Interview notes for Harbor’s Portland role include a question to ask Blair.",
+    caption: "Keep the details of each conversation with the right application.",
+  },
 ];
 
 export function ProductShowcase() {
+  const [active, setActive] = useState(examples[0]);
   return (
-    <section className="bg-white py-20 sm:py-28 dark:bg-slate-950">
-      <div className="mx-auto w-full max-w-7xl px-5 sm:px-6 lg:px-8">
-        <div className="grid gap-12 lg:grid-cols-[0.75fr_1.25fr] lg:items-end lg:gap-20">
-          <SectionHeading eyebrow="Your search at a glance" title="See the work that deserves your attention." description="A visual pipeline makes it easier to understand where your search stands without turning it into another full-time project." />
-          <div className="grid gap-6 sm:grid-cols-3">
-            {outcomes.map(({ icon: Icon, title, description }) => (
-              <div key={title}>
-                <Icon className="size-5 text-sky-700 dark:text-sky-300" aria-hidden="true" />
-                <h3 className="mt-4 text-sm font-semibold text-slate-950 dark:text-slate-100">{title}</h3>
-                <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-        <figure className="mt-12 overflow-hidden rounded-2xl border border-slate-300 bg-slate-900 p-1 shadow-xl shadow-slate-950/10 dark:border-slate-700 dark:shadow-black/20">
-          <Image src="/screenshots/dashboard.png" alt="Track My Apps dashboard with a visual application pipeline and active job summary." width={1632} height={860} className="h-auto w-full rounded-xl" sizes="(min-width: 1280px) 1152px, calc(100vw - 40px)" />
-        </figure>
+    <figure className="min-w-0 rounded-2xl bg-accent p-3 sm:p-5">
+      <div role="group" aria-label="Preview the tracker" className="mb-3 flex items-stretch gap-1 text-sm font-semibold text-muted-foreground">
+        {examples.map(example => (
+          <button key={example.file} type="button" aria-pressed={active === example}
+            onClick={() => setActive(example)}
+            className="min-h-10 min-w-0 flex-1 rounded-md px-1 py-1 hover:underline aria-pressed:bg-foreground aria-pressed:text-background sm:flex-initial sm:px-3 pointer-coarse:min-h-11">
+            {example.name}
+          </button>
+        ))}
       </div>
-    </section>
+      <div className="grid aspect-[3/2] items-center rounded-lg bg-background shadow-[0_6px_20px_#30263418] max-[520px]:aspect-[345/418]">
+        {(["light", "dark"] as const).map(theme => (
+          <picture key={theme} className={theme === "light" ? "block dark:hidden" : "hidden dark:block"}>
+            <source media="(max-width: 520px)" srcSet={`/folio/${active.file}-phone-${theme}.webp`} />
+            <Image unoptimized loading="eager" width={1200} height={800}
+              className="h-auto w-full rounded-lg"
+              alt={active.alt} src={`/folio/${active.file}-wide-${theme}.webp`} />
+          </picture>
+        ))}
+      </div>
+      <figcaption className="mt-3 min-h-10 text-sm text-pretty text-muted-foreground" aria-live="polite">
+        {active.caption}
+      </figcaption>
+    </figure>
   );
 }

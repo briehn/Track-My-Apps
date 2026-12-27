@@ -87,7 +87,9 @@ function toStringValues(value: StructuredOutputField["value"]) {
 
 export function formatUntrustedContentBlock(label: string, value: string) {
   const tagName = normalizeUntrustedTag(label);
-  return [`<${tagName}>`, value, `</${tagName}>`].join("\n");
+  // Preserve ordinary source text while keeping our delimiters distinct from pasted tags.
+  const content = value.replace(/<(?=\/?UNTRUSTED_[A-Z0-9_]+\s*>)/gi, "&lt;");
+  return [`<${tagName}>`, content, `</${tagName}>`].join("\n");
 }
 
 export function assertSafeStructuredOutput(fields: StructuredOutputField[]) {

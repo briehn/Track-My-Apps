@@ -1,250 +1,186 @@
 "use server";
 
+import { returnPath } from "./return-path";
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
-import { z } from "zod";
 
 import { requireUser } from "@/features/auth/require-user";
 import {
-  deleteJobSchema,
-  jobIdSchema,
-  updateJobSchema,
-  updateJobStatusSchema,
+  createJobSchema, deleteJobSchema, hasValidSalaryRange, jobIdSchema,
+  salaryRangeRefinement, updateJobSchema, updateJobStatusSchema,
 } from "@/features/jobs/schemas";
-import { createJobSchema } from "@/features/jobs/schemas";
-import { createJobForUser } from "@/features/jobs/job-persistence";
-import { prisma } from "@/server/db/prisma";
+import {
+  reviewAgain, sameDraft, saved, stale, version, writeJob, type WriteResult,
+} from "@/features/jobs/form-writes";
+import type { JobFormFieldErrors } from "@/features/jobs/job-form-state";
+import { isApplicationStatus } from "@/features/jobs/status";
+import { changedDay, formFields } from "@/lib/form-fields";
+import { pauseReasons } from "./dashboard-focus";
+import { reviewJobDates, type DateReview } from "./date-review";
+import { lockJob, nextVersion, readDraft } from "@/lib/writes";
 
-export type CreateJobActionState = {
-  fieldErrors?: Partial<Record<keyof z.infer<typeof createJobSchema>, string[]>>;
-  formError?: string;
-};
+export type CreateJobActionState = WriteResult & { fieldErrors?: JobFormFieldErrors };
+export type UpdateJobActionState = CreateJobActionState;
+export type UpdateJobStatusActionState = WriteResult & { review?: DateReview };
+export type JobManagementActionState = WriteResult;
 
 export async function createJob(
-  _previousState: CreateJobActionState,
-  formData: FormData,
+  _previous: CreateJobActionState, form: FormData,
 ): Promise<CreateJobActionState> {
-  const user = await requireUser();
+  const { id: userId } = await requireUser();
+  const id = readDraft(form.get("draftToken"), userId, "job");
+  if (!id || form.get("intent") !== "create-job") return stale;
+  const parsed = createJobSchema.safeParse(formFields(form, createJobSchema));
+  if (!parsed.success) return { fieldErrors: parsed.error.flatten().fieldErrors };
 
-  const createInput = {
-    company: formData.get("company"),
-    title: formData.get("title"),
-    location: formData.get("location"),
-    remoteType: formData.get("remoteType") || undefined,
-    employmentType: formData.get("employmentType") || undefined,
-    source: formData.get("source"),
-    url: formData.get("url"),
-    salaryMin: formData.get("salaryMin"),
-    salaryMax: formData.get("salaryMax"),
-    salaryCurrency: formData.get("salaryCurrency"),
-    description: formData.get("description"),
-    deadline: formData.get("deadline"),
-  };
-
-  const createResult = await createJobForUser(user.id, createInput);
-
-  if (!createResult.success) {
-    return {
-      fieldErrors: createResult.fieldErrors,
-    };
-  }
-
-  redirect("/jobs");
+  return writeJob(userId, id, async (tx) => {
+    const existing = await tx.job.findFirst({ where: { id, userId } });
+    if (existing) {
+      return existing.status === "SAVED" && !existing.appliedAt &&
+        sameDraft(Object.keys(createJobSchema.shape), parsed.data, existing) ? saved : stale;
+    }
+    if (form.has("checkOnly")) return reviewAgain;
+    await tx.job.create({ data: { ...parsed.data, id, userId } });
+    return saved;
+  });
 }
-
-export type UpdateJobActionState = {
-  fieldErrors?: Partial<Record<keyof z.infer<typeof updateJobSchema>, string[]>>;
-  formError?: string;
-};
 
 export async function updateJob(
-  _previousState: UpdateJobActionState,
-  formData: FormData,
+  _previous: UpdateJobActionState, form: FormData,
 ): Promise<UpdateJobActionState> {
-  const user = await requireUser();
+  const { id: userId } = await requireUser();
+  const updatedAt = version(form, "update-job");
+  if (!updatedAt) return stale;
+  const parsed = updateJobSchema.safeParse(formFields(form, updateJobSchema));
+  if (!parsed.success) return { fieldErrors: parsed.error.flatten().fieldErrors };
+  const { jobId: id, deadline, followUpAt, ...patch } = parsed.data;
+  if (deadline === undefined && followUpAt === undefined && !Object.keys(patch).length) return stale;
+  const where = { id, userId, updatedAt };
 
-  const parsedInput = updateJobSchema.safeParse({
-    jobId: formData.get("jobId"),
-    company: formData.get("company"),
-    title: formData.get("title"),
-    location: formData.get("location"),
-    remoteType: formData.get("remoteType") || undefined,
-    employmentType: formData.get("employmentType") || undefined,
-    source: formData.get("source"),
-    url: formData.get("url"),
-    salaryMin: formData.get("salaryMin"),
-    salaryMax: formData.get("salaryMax"),
-    salaryCurrency: formData.get("salaryCurrency"),
-    description: formData.get("description"),
-    deadline: formData.get("deadline"),
+  return writeJob(userId, id, async (tx) => {
+    const current = await tx.job.findFirst({
+      where, select: { salaryMax: true, salaryMin: true, deadline: true, followUpAt: true },
+    });
+    if (!current) return stale;
+    if (!hasValidSalaryRange({ ...current, ...patch })) {
+      const key = patch.salaryMax === undefined ? "salaryMin" : "salaryMax";
+      return { saved: false, fieldErrors: { [key]: [salaryRangeRefinement.message] } };
+    }
+    if (followUpAt === null && current.followUpAt && form.get("confirmRemoveReminder") !== "yes") {
+      return { formError: "Confirm removal of the existing reminder before saving." };
+    }
+    const reminder = changedDay(followUpAt, current.followUpAt);
+    const day = changedDay(deadline, current.deadline);
+    const { count } = await tx.job.updateMany({
+      where,
+      data: {
+        ...patch,
+        ...(reminder === undefined ? {} : { followUpAt: reminder }),
+        ...(day === undefined ? {} : { deadline: day }),
+        updatedAt: nextVersion(updatedAt),
+      },
+    });
+    return count === 1 ? saved : stale;
   });
-
-  if (!parsedInput.success) {
-    return {
-      fieldErrors: parsedInput.error.flatten().fieldErrors,
-    };
-  }
-
-  const { jobId, ...jobData } = parsedInput.data;
-
-  const updateResult = await prisma.job.updateMany({
-    where: {
-      id: jobId,
-      userId: user.id,
-    },
-    data: jobData,
-  });
-
-  if (updateResult.count === 0) {
-    return {
-      formError: "This job could not be updated.",
-    };
-  }
-
-  revalidatePath("/jobs");
-  revalidatePath(`/jobs/${jobId}`);
-
-  redirect(`/jobs/${jobId}`);
 }
 
-export type UpdateJobStatusActionState = {
-  formError?: string;
-};
+type StageIntent = "archive-job" | "restore-job" | "update-status";
+
+async function transitionJob(intent: StageIntent, form: FormData): Promise<UpdateJobStatusActionState> {
+  const { id: userId } = await requireUser();
+  const updatedAt = version(form, intent);
+  const before = form.get("expectedStatus");
+  if (!updatedAt || typeof before !== "string" || !isApplicationStatus(before) ||
+    (before === "ARCHIVED") !== (intent === "restore-job")) return stale;
+
+  const input = jobIdSchema.safeParse(formFields(form, jobIdSchema));
+  if (!input.success) return stale;
+  const id = input.data.jobId;
+  let status: typeof before = "ARCHIVED";
+  if (intent === "archive-job") {
+    if (form.has("status")) return stale;
+  } else {
+    const parsed = updateJobStatusSchema.safeParse(formFields(form, updateJobStatusSchema));
+    if (!parsed.success || form.getAll("status").length !== 1) return stale;
+    status = parsed.data.status;
+  }
+
+  const where = { id, userId, updatedAt, status: before };
+  return writeJob(userId, id, async (tx) => {
+    if (!await lockJob(tx, userId, id)) return stale;
+    const job = await tx.job.findFirst({
+      where, select: {
+        appliedAt: true, title: true, company: true, location: true,
+        status: true, previousStatus: true, deadline: true, followUpAt: true,
+      },
+    });
+    if (!job) return stale;
+    if (status === before) return saved;
+
+    // Every restoration needs a signed destination, even when dates stay paused.
+    if (intent === "restore-job" || (pauseReasons(before).length && !pauseReasons(status).length)) {
+      const people = await tx.jobContact.findMany({
+        where: { userId, jobId: id, job: { userId }, followUpAt: { not: null } },
+        select: { id: true, name: true, outreachStatus: true, followUpAt: true, updatedAt: true },
+        orderBy: { id: "asc" },
+      });
+      const review = await reviewJobDates(userId, form, job, people, status);
+      if (review) return review;
+    }
+    const { count } = await tx.job.updateMany({
+      where,
+      data: {
+        status,
+        previousStatus: intent === "archive-job" ? job.status : intent === "restore-job" ? null : undefined,
+        appliedAt: intent === "update-status" && status === "APPLIED" && !job.appliedAt ? new Date() : undefined,
+        updatedAt: nextVersion(updatedAt),
+      },
+    });
+    return count === 1 ? saved : stale;
+  });
+}
 
 export async function updateJobStatus(
-  _previousState: UpdateJobStatusActionState,
-  formData: FormData,
+  _previous: UpdateJobStatusActionState, form: FormData,
 ): Promise<UpdateJobStatusActionState> {
-  const user = await requireUser();
-
-  const parsedInput = updateJobStatusSchema.safeParse({
-    jobId: formData.get("jobId"),
-    status: formData.get("status"),
-  });
-
-  if (!parsedInput.success) {
-    return {
-      formError: "Choose a valid status.",
-    };
-  }
-
-  const job = await prisma.job.findFirst({
-    where: {
-      id: parsedInput.data.jobId,
-      userId: user.id,
-    },
-    select: {
-      id: true,
-      appliedAt: true,
-    },
-  });
-
-  if (!job) {
-    return {
-      formError: "This job could not be found.",
-    };
-  }
-
-  const updateResult = await prisma.job.updateMany({
-    where: {
-      id: job.id,
-      userId: user.id,
-    },
-    data: {
-      status: parsedInput.data.status,
-      appliedAt:
-        parsedInput.data.status === "APPLIED" && job.appliedAt === null
-          ? new Date()
-          : undefined,
-    },
-  });
-
-  if (updateResult.count === 0) {
-    return {
-      formError: "This job could not be updated.",
-    };
-  }
-
-  revalidatePath("/jobs");
-  revalidatePath(`/jobs/${job.id}`);
-
-  return {};
+  return transitionJob("update-status", form);
 }
 
-export type JobManagementActionState = {
-  formError?: string;
-};
+export async function restoreJob(
+  _previous: UpdateJobStatusActionState, form: FormData,
+): Promise<UpdateJobStatusActionState> {
+  return transitionJob("restore-job", form);
+}
 
 export async function archiveJob(
-  _previousState: JobManagementActionState,
-  formData: FormData,
+  _previous: JobManagementActionState, form: FormData,
 ): Promise<JobManagementActionState> {
-  const user = await requireUser();
-  const parsedInput = jobIdSchema.safeParse({
-    jobId: formData.get("jobId"),
-  });
-
-  if (!parsedInput.success) {
-    return {
-      formError: "This job could not be archived.",
-    };
-  }
-
-  const updateResult = await prisma.job.updateMany({
-    where: {
-      id: parsedInput.data.jobId,
-      userId: user.id,
-    },
-    data: {
-      status: "ARCHIVED",
-    },
-  });
-
-  if (updateResult.count === 0) {
-    return {
-      formError: "This job could not be found.",
-    };
-  }
-
-  revalidatePath("/jobs");
-  revalidatePath(`/jobs/${parsedInput.data.jobId}`);
-
-  redirect("/jobs");
+  const result = await transitionJob("archive-job", form);
+  if (result.saved && form.has("returnTo")) redirect(returnPath(form.get("returnTo")));
+  return result;
 }
 
 export async function deleteJob(
-  _previousState: JobManagementActionState,
-  formData: FormData,
+  _previous: JobManagementActionState, form: FormData,
 ): Promise<JobManagementActionState> {
-  const user = await requireUser();
-  const parsedInput = deleteJobSchema.safeParse({
-    jobId: formData.get("jobId"),
-    confirmDelete: formData.get("confirmDelete"),
+  const { id: userId } = await requireUser();
+  const parsed = deleteJobSchema.safeParse(formFields(form, deleteJobSchema));
+  if (!parsed.success) return {
+    formError: parsed.error.flatten().fieldErrors.confirmDelete?.[0] ?? stale.formError,
+  };
+  const updatedAt = version(form, "delete-job");
+  if (!updatedAt) return stale;
+  const id = parsed.data.jobId;
+  const result = await writeJob(userId, id, async (tx) => {
+    // A malformed cross-owner relation must never be removed by a cascade.
+    const foreign = { none: { userId: { not: userId } } };
+    const { count } = await tx.job.deleteMany({
+      where: {
+        id, userId, updatedAt, contacts: foreign, notes: foreign,
+        analysisRuns: foreign, matchRuns: foreign,
+      },
+    });
+    return count === 1 ? saved : stale;
   });
-
-  if (!parsedInput.success) {
-    return {
-      formError:
-        parsedInput.error.flatten().fieldErrors.confirmDelete?.[0] ??
-        "This job could not be deleted.",
-    };
-  }
-
-  const deleteResult = await prisma.job.deleteMany({
-    where: {
-      id: parsedInput.data.jobId,
-      userId: user.id,
-    },
-  });
-
-  if (deleteResult.count === 0) {
-    return {
-      formError: "This job could not be found.",
-    };
-  }
-
-  revalidatePath("/jobs");
-  revalidatePath(`/jobs/${parsedInput.data.jobId}`);
-
-  redirect("/jobs");
+  if (result.saved) redirect(returnPath(form.get("returnTo")));
+  return result;
 }

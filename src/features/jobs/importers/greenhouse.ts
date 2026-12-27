@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { fetchFixedApiJson } from "./fixed-api-json";
+import { postingDeadline } from "@/features/jobs/importers/deadline";
 
 import { normalizeImportedHtmlToPlainText } from "@/features/jobs/importers/html-to-plain-text";
 import { inferImportedRemoteType } from "@/features/jobs/importers/work-mode";
@@ -7,8 +9,6 @@ import type { GreenhouseJobSource } from "@/features/jobs/importers/job-url";
 import type { JobImportResult, JobImportWarning } from "@/features/jobs/importers/types";
 
 const GREENHOUSE_API_ORIGIN = "https://boards-api.greenhouse.io";
-const GREENHOUSE_REQUEST_TIMEOUT_MS = 10_000;
-const GREENHOUSE_MAX_RESPONSE_BYTES = 1_000_000;
 
 const greenhouseJobNotFoundResponseSchema = z.object({
   error: z.literal("Job not found"),
@@ -52,45 +52,14 @@ function getGreenhouseApiUrl(source: GreenhouseJobSource) {
 }
 
 async function fetchGreenhouseJson(url: URL): Promise<unknown> {
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/json",
-    },
-    redirect: "error",
-    signal: AbortSignal.timeout(GREENHOUSE_REQUEST_TIMEOUT_MS),
-  });
-
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.toLocaleLowerCase().includes("application/json")) {
-    throw new Error("Greenhouse returned an unexpected response type.");
+  const { status, json } = await fetchFixedApiJson(url, "read");
+  if (status === 404) {
+    if (greenhouseJobNotFoundResponseSchema.safeParse(json).success) {
+      throw new GreenhousePostingUnavailableError();
+    }
+    throw new Error("Unexpected Greenhouse response.");
   }
-
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > GREENHOUSE_MAX_RESPONSE_BYTES) {
-    throw new Error("Greenhouse returned a response that is too large.");
-  }
-
-  const responseBytes = new Uint8Array(await response.arrayBuffer());
-  if (responseBytes.byteLength > GREENHOUSE_MAX_RESPONSE_BYTES) {
-    throw new Error("Greenhouse returned a response that is too large.");
-  }
-
-  let responseData: unknown;
-  try {
-    responseData = JSON.parse(new TextDecoder().decode(responseBytes));
-  } catch {
-    throw new Error("Greenhouse returned malformed JSON.");
-  }
-
-  if (response.status === 404 && greenhouseJobNotFoundResponseSchema.safeParse(responseData).success) {
-    throw new GreenhousePostingUnavailableError();
-  }
-
-  if (!response.ok) {
-    throw new Error(`Greenhouse returned ${response.status}.`);
-  }
-
-  return responseData;
+  return json;
 }
 
 function normalizeGreenhouseUrl(value: string | undefined, fallback: string) {
@@ -118,32 +87,16 @@ function normalizeGreenhouseUrl(value: string | undefined, fallback: string) {
   }
 }
 
-function normalizeDeadline(value: string | null | undefined) {
-  if (!value) {
-    return { deadline: undefined, warning: undefined };
-  }
-
-  const deadline = new Date(value);
-  if (Number.isNaN(deadline.getTime())) {
-    return {
-      deadline: undefined,
-      warning: {
-        code: "INVALID_APPLICATION_DEADLINE",
-        message: "Greenhouse returned an invalid application deadline; it was omitted.",
-      } satisfies JobImportWarning,
-    };
-  }
-
-  return { deadline, warning: undefined };
-}
-
 function toJobDraft(
   source: GreenhouseJobSource,
   response: z.infer<typeof greenhouseJobResponseSchema>,
 ) {
   const warnings: JobImportWarning[] = [];
   const normalizedUrl = normalizeGreenhouseUrl(response.absolute_url, source.canonicalUrl);
-  const normalizedDeadline = normalizeDeadline(response.application_deadline);
+  const normalizedDeadline = postingDeadline(
+    response.application_deadline,
+    "Greenhouse returned an invalid application deadline; it was omitted.",
+  );
   const remoteType = inferImportedRemoteType({
     description: response.content,
     location: response.location?.name,

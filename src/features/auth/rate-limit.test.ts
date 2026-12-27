@@ -28,6 +28,13 @@ describe("getClientIpFromHeaders", () => {
 
     expect(getClientIpFromHeaders(new Headers())).toBe("unknown");
   });
+
+  it("ignores non-address values before constructing a store key", () => {
+    const headers = new Headers({ "x-forwarded-for": "invalid", "x-real-ip": "2001:db8::1" });
+    expect(getClientIpFromHeaders(headers)).toBe("2001:db8::1");
+    headers.delete("x-real-ip");
+    expect(getClientIpFromHeaders(headers)).toBe("unknown");
+  });
 });
 
 describe("getAuthRateLimitPolicy", () => {

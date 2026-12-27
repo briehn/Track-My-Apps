@@ -46,6 +46,32 @@ afterEach(() => {
 });
 
 describe("importGreenhouseJob", () => {
+  it("stops reading an oversized chunked response without waiting for the full download", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1_000_000));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(body, { headers: { "content-type": "application/json" } }),
+    );
+    const result = await importGreenhouseJob(getGreenhouseSource());
+    expect(result).toMatchObject({ success: false, error: { code: "EXTRACTION_FAILED" } });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("requires an exact JSON media type, allowing parameters", async () => {
+    const body = JSON.stringify(await loadFixture());
+    const mock = vi.spyOn(globalThis, "fetch");
+    for (const [type, success] of [["application/json-other", false], ["application/json; charset=utf-8", true]] as const) {
+      mock.mockResolvedValueOnce(new Response(body, { headers: { "content-type": type } }));
+      expect((await importGreenhouseJob(getGreenhouseSource())).success).toBe(success);
+    }
+  });
+
   it("normalizes a realistic Greenhouse response into a validated JobDraft", async () => {
     const requestedUrls: string[] = [];
     const result = await importGreenhouseJob(getGreenhouseSource(), async (url) => {
@@ -70,8 +96,8 @@ describe("importGreenhouseJob", () => {
       title: "Senior Product Engineer",
       url: "https://boards.greenhouse.io/acmelabs/jobs/44444?gh_src=career_site",
     });
-    expect(result.seed.deadline?.toISOString()).toBe("2026-09-01T23:59:59.000Z");
-    expect(result.warnings).toEqual([]);
+    expect(result.seed.deadline?.toISOString()).toBe("2026-09-01T00:00:00.000Z");
+    expect(result.warnings[0].message).toContain("2026-09-01T23:59:59Z → 2026-09-01");
   });
 
   it("omits malformed optional values and returns a warning", async () => {

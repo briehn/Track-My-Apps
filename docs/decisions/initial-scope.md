@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted for the original MVP under the working name AI Job Search Copilot. This record preserves the decision to build the tracker first. Some exclusions below have since shipped. See [current features](../../README.md#features) and [open work](../roadmap.md) for today's scope.
 
 ## Context
 
@@ -73,7 +73,7 @@ Tradeoffs:
 
 ## Follow-up Decisions
 
-Future decisions that should get their own docs:
+Questions raised at the time included the following. The [architecture](../architecture.md) and [data model](../schema.md) now describe the choices reflected in code.
 
 - AI provider choice
 - resume storage/parsing strategy

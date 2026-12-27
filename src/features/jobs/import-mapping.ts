@@ -62,6 +62,7 @@ const HEADER_ALIASES: Record<string, JobImportField> = {
   "follow up date": "followUpDate",
   "follow-up": "followUpDate",
   "follow-up date": "followUpDate",
+  followupdate: "followUpDate",
   description: "description",
   "job description": "description",
   details: "description",
@@ -69,7 +70,7 @@ const HEADER_ALIASES: Record<string, JobImportField> = {
 
 function normalizeHeaderLabel(value: string) {
   return value
-    .toLocaleLowerCase()
+    .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .replace(/\s+/g, " ");
@@ -82,15 +83,15 @@ export function buildJobImportColumns(headers: string[]) {
   }));
 }
 
-export function suggestJobImportColumnMapping(
-  columns: JobImportColumn[],
-): JobImportColumnMapping {
+export function suggestJobImportColumnMapping(columns: JobImportColumn[]): JobImportColumnMapping {
   const mapping: JobImportColumnMapping = {};
   const usedColumnKeys = new Set<string>();
 
   for (const column of columns) {
     const normalizedHeader = normalizeHeaderLabel(column.label);
-    const field = HEADER_ALIASES[normalizedHeader];
+    const field = Object.hasOwn(HEADER_ALIASES, normalizedHeader)
+      ? HEADER_ALIASES[normalizedHeader]
+      : undefined;
 
     if (!field || usedColumnKeys.has(column.key) || mapping[field]) {
       continue;
@@ -118,4 +119,3 @@ export function parseJobImportColumnMappingFromFormData(formData: FormData) {
 
   return mapping;
 }
-

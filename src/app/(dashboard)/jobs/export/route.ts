@@ -43,9 +43,7 @@ export async function GET(request: Request) {
       userId: user.id,
       ...(statusFilter ? { status: statusFilter } : {}),
     },
-    orderBy: {
-      createdAt: "desc",
-    },
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     select: {
       company: true,
       title: true,
@@ -63,7 +61,7 @@ export async function GET(request: Request) {
       updatedAt: true,
       _count: {
         select: {
-          notes: true,
+          notes: { where: { userId: user.id, job: { userId: user.id } } },
         },
       },
     },
@@ -97,4 +95,3 @@ export async function GET(request: Request) {
     },
   });
 }
-

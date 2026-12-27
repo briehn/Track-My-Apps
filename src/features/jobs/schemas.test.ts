@@ -162,6 +162,10 @@ describe("createJobSchema", () => {
 });
 
 describe("updateJobStatusSchema", () => {
+  it("reserves Archived for the dedicated archive intent", () => {
+    expect(updateJobStatusSchema.safeParse({ jobId: "job_123", status: "ARCHIVED" }).success).toBe(false);
+  });
+
   it("accepts only supported statuses", () => {
     expect(
       updateJobStatusSchema.safeParse({

@@ -1,80 +1,142 @@
-import Link from "next/link";
+import { Bell, Flag } from "lucide-react";
+import type { ReactElement } from "react";
+import { dayKey, formatDay, instantFormatter } from "@/lib/calendar";
+import { getCalendar } from "@/server/calendar";
+import { JobQuickActions } from "./job-quick-actions";
+import { RecordLink } from "./record-link";
+import { StageLabel } from "./stage-label";
+import { JobsTable } from "./jobs-table";
+import { optionLabels } from "../list-draft";
+import type { JobListLayout, JobListSort } from "../list-params";
+import type { JobListItem } from "../queries";
+import styles from "./jobs-records.module.css";
 
-import { Badge } from "@/components/ui/badge";
-import { JobQuickActions } from "@/features/jobs/components/job-quick-actions";
-import type { JobListItem } from "@/features/jobs/queries";
-import { statusBadgeVariants, statusLabels } from "@/features/jobs/status";
-
-type JobListProps = {
-  jobs: JobListItem[];
-};
-
-const remoteTypeLabels: Record<NonNullable<JobListItem["remoteType"]>, string> = {
-  ONSITE: "Onsite",
-  HYBRID: "Hybrid",
-  REMOTE: "Remote",
-};
-
-const dateFormatter = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
-
-function formatDate(date: Date) {
-  return dateFormatter.format(date);
+function CompanyMark({ company }: { company: string }) {
+  const initial = Array.from(company)[0]?.toUpperCase();
+  return (
+    <span aria-hidden className={`${styles.mark} grid size-6 shrink-0 place-items-center rounded-sm bg-muted font-bold text-muted-foreground`}>
+      {initial}
+    </span>
+  );
 }
 
-export function JobList({ jobs }: JobListProps) {
+function DateField({ date, today, paused, deadline = false }: {
+  date: Date | null; today: string; paused: boolean; deadline?: boolean;
+}) {
+  const Icon = deadline ? Flag : Bell;
+  const day = date && dayKey(date);
+  const elapsed = day && day < today;
+  const label = elapsed ? deadline || paused ? "Past" : "Overdue" : day === today ? "Today" : "";
+  const tone = paused ? "text-muted-foreground" : label === "Overdue" ? "text-destructive"
+    : deadline ? "text-deadline" : "text-reminder";
+  const full = date && formatDay(date);
   return (
-    <div className="grid gap-2.5">
-      {jobs.map((job) => {
-        const metadata = [
-          job.location,
-          job.remoteType ? remoteTypeLabels[job.remoteType] : null,
-        ].filter(Boolean);
-
-        return (
-          <article
-            key={job.id}
-            className="rounded-xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-950/5 transition-[background-color,box-shadow,transform] duration-150 hover:-translate-y-px hover:bg-slate-50 hover:shadow-md dark:bg-slate-900 dark:ring-white/10 dark:hover:bg-slate-800/80"
-          >
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-5">
-              <Link
-                href={`/jobs/${job.id}`}
-                aria-label={`View ${job.title} at ${job.company}`}
-                className="min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-sky-400 dark:focus-visible:ring-offset-slate-950"
-              >
-                <div>
-                  <p className="truncate text-base font-semibold tracking-tight text-slate-950 dark:text-slate-100">
-                    {job.title}
-                  </p>
-                  <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
-                    {job.company}
-                  </p>
-                  {metadata.length > 0 ? (
-                    <p className="mt-1.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                      {metadata.join(" · ")}
-                    </p>
-                  ) : null}
-                </div>
-              </Link>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 sm:justify-end">
-                <Badge variant={statusBadgeVariants[job.status]}>
-                  {statusLabels[job.status]}
-                </Badge>
-                <span aria-hidden="true" className="hidden h-3 w-px bg-slate-300 sm:block dark:bg-slate-700" />
-                <p>
-                  {job.deadline
-                    ? `Deadline ${formatDate(job.deadline)}`
-                    : `Saved ${formatDate(job.createdAt)}`}
-                </p>
-                <JobQuickActions job={job} />
-              </div>
-            </div>
-          </article>
-        );
-      })}
-    </div>
+    <>
+      <span className={styles.caption}>{deadline ? "Deadline" : "Job reminder"}</span>
+      {full && day ? (
+        <span className={`inline-flex max-w-full items-start gap-1 ${tone}`}>
+          <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            <time dateTime={day} aria-label={full}>
+              {day.slice(0, 4) === today.slice(0, 4) ? full.split(",")[0] : full}
+            </time>
+            {label && " · " + label}{paused && " · Paused"}
+          </span>
+        </span>
+      ) : <span className={styles.missing}><span aria-hidden>—</span><span className="sr-only">None</span></span>}
+    </>
   );
+}
+
+export async function JobList({ jobs, layout, sort }: {
+  jobs: JobListItem[]; layout: JobListLayout; sort: JobListSort;
+}) {
+  const { zone, today } = await getCalendar();
+  const saved = instantFormatter(zone);
+  const table = layout === "table";
+
+  // Reuse identical presentation within this render. Flight can reference the
+  // same elements instead of serializing the icons and labels for every row.
+  const stages = new Map<JobListItem["status"], ReactElement>();
+  const dates = new Map<string, ReactElement>();
+  function dateField(date: Date | null, paused: boolean, deadline = false) {
+    const key = [deadline, date && dayKey(date), paused].join("/");
+    let field = dates.get(key);
+    if (!field) {
+      field = <DateField date={date} paused={paused} today={today} deadline={deadline} />;
+      dates.set(key, field);
+    }
+    return field;
+  }
+
+  const records = jobs.map(job => {
+    const savedOn = saved.format(job.createdAt);
+    const paused = job.status === "REJECTED" || job.status === "ARCHIVED";
+    if (!stages.has(job.status)) stages.set(job.status, <StageLabel status={job.status} />);
+    const name = `View ${job.title} at ${job.company}${job.location ? ", " + job.location : ""}`;
+    const company = (
+      <div className="flex items-center gap-2">
+        <CompanyMark company={job.company} />
+        <div className="min-w-0">
+          <bdi className="font-bold">{job.company}</bdi>
+          <div className="folio-meta">
+            Saved{" "}
+            <time dateTime={job.createdAt.toISOString()} aria-label={savedOn}>
+              {savedOn.endsWith(today.slice(0, 4)) ? savedOn.split(",")[0] : savedOn}
+            </time>
+          </div>
+        </div>
+      </div>
+    );
+    const employment = job.employmentType && <span className="folio-meta"> · {optionLabels[job.employmentType]}</span>;
+    const location = (job.location || job.remoteType) && (
+      <>
+        {job.location && <bdi>{job.location}</bdi>}
+        {job.remoteType && <span className="folio-meta">{job.location && " · "}{optionLabels[job.remoteType]}</span>}
+      </>
+    );
+    const actions = (
+      <JobQuickActions job={{
+        id: job.id,
+        company: job.company,
+        title: job.title,
+        status: job.status,
+        previousStatus: job.previousStatus,
+        url: job.url,
+        updatedAt: job.updatedAt,
+      }} />
+    );
+
+    if (table) return (
+      <tr key={job.id} data-job-id={job.id} className={styles.record}>
+        <td className={styles.company}>{company}</td>
+        <td className={styles.role}>
+          <RecordLink jobId={job.id} data-role-link aria-label={name} className={styles.rowLink}>
+            <bdi>{job.title}</bdi>
+          </RecordLink>{employment}
+        </td>
+        <td className={styles.stage}>{stages.get(job.status)}</td>
+        <td className={styles.location}>{location || <span className={styles.missing}>—</span>}</td>
+        <td className={styles.reminder}>{dateField(job.followUpAt, paused)}</td>
+        <td className={styles.deadline}>{dateField(job.deadline, paused, true)}</td>
+        <td className={styles.actions}>{actions}</td>
+      </tr>
+    );
+
+    return (
+      <article key={job.id} data-job-id={job.id} className={styles.card}>
+        <RecordLink jobId={job.id} data-role-link aria-label={name} draggable={false} className={styles.record}>
+          <div className={styles.company}>{company}</div>
+          <div className={styles.role}><bdi>{job.title}</bdi>{employment}</div>
+          <div className={styles.stage}>{stages.get(job.status)}</div>
+          {location && <div className={styles.location}>{location}</div>}
+          {job.followUpAt && <div className={styles.reminder}>{dateField(job.followUpAt, paused)}</div>}
+          {job.deadline && <div className={styles.deadline}>{dateField(job.deadline, paused, true)}</div>}
+        </RecordLink>
+        <div className={styles.actions}>{actions}</div>
+      </article>
+    );
+  });
+
+  return table ? <JobsTable sort={sort}>{records}</JobsTable> : <div className={styles.cards}>{records}</div>;
 }

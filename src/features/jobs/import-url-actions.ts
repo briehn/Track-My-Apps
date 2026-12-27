@@ -1,5 +1,7 @@
 "use server";
 
+import { readDraft } from "@/lib/writes";
+import { sourceProof } from "./job-persistence";
 import { requireUser } from "@/features/auth/require-user";
 import {
   findJobImportDuplicateForUser,
@@ -15,6 +17,7 @@ import { prisma } from "@/server/db/prisma";
 export type JobUrlImportActionResult =
   | {
       seed: JobImportSeed;
+      proof: string;
       duplicate?: JobImportDuplicateWarning;
       success: true;
       warnings: JobImportWarning[];
@@ -39,9 +42,14 @@ async function getJobsForDuplicateDetection(userId: string) {
 
 export async function importJobUrlForCurrentUser(
   submittedUrl: string,
+  draftToken: string,
 ): Promise<JobUrlImportActionResult> {
   const user = await requireUser();
+  if (!readDraft(draftToken, user.id, "job"))
+    return { success: false, message: "Account changed. Reload before importing." };
 
+  if (typeof submittedUrl !== "string" || submittedUrl.length > 50000)
+    return { success: false, message: "Enter a valid posting URL." };
   if (!(await canStartSingleJobUrlImport(user.id))) {
     return {
       message: "URL imports are temporarily limited. Please try again in a minute.",
@@ -67,6 +75,7 @@ export async function importJobUrlForCurrentUser(
 
   return {
     seed: result.seed,
+    proof: sourceProof(user.id, "single", result, [1]),
     ...(duplicate ? { duplicate } : {}),
     success: true,
     warnings: result.warnings,

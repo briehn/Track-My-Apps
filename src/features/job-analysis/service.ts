@@ -1,5 +1,7 @@
 import "server-only";
 
+import { normalizeDescription } from "./staleness";
+
 import {
   APIError,
   APIConnectionError,
@@ -7,6 +9,7 @@ import {
   InternalServerError,
   RateLimitError,
 } from "openai";
+import { ZodError } from "zod";
 import { zodTextFormat } from "openai/helpers/zod";
 
 import { createOpenAiClient } from "@/features/ai-usage/openai-client";
@@ -92,10 +95,6 @@ function logProviderFailure(
   console.error("Job analysis OpenAI request failed", {
     category,
     status: details.status,
-    code: details.code,
-    name: details.name,
-    message: details.message,
-    requestId: details.requestId,
   });
 }
 
@@ -129,11 +128,7 @@ export async function analyzeJobDescriptionWithOpenAI(
 ): Promise<JobAnalysisResult> {
   const openai = createOpenAiClient(requiredEnv("OPENAI_API_KEY"));
   const model = requiredEnv("OPENAI_MODEL");
-  const normalizedDescription = description
-    .replace(/\r\n/g, "\n")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  const normalizedDescription = normalizeDescription(description);
   const boundedDescription = formatUntrustedContentBlock(
     "job_description",
     normalizedDescription,
@@ -141,6 +136,7 @@ export async function analyzeJobDescriptionWithOpenAI(
 
   try {
     const response = await openai.responses.parse({
+      store: false,
       model,
       max_output_tokens: 1200,
       input: [
@@ -155,21 +151,20 @@ export async function analyzeJobDescriptionWithOpenAI(
                 "Do not invent technologies, requirements, salary, benefits, or responsibilities.",
                 "Keep output concise and useful for job seekers.",
                 "Category rules:",
-                "requiredSkills: include only explicit required qualifications such as technologies, languages, frameworks, infrastructure, data/database skills, role qualifications, and required experience areas.",
+                "requiredSkills: include only explicit requirements for this occupation, such as credentials, practices, language proficiency, tools and experience. Include technical skills only when supported by the posting.",
                 "preferredSkills: include only explicitly preferred, nice-to-have, bonus, or optional qualifications.",
                 "responsibilities: include only actions the person will perform in the role.",
-                "keywords: include searchable technologies, domains, systems, tools, and important nouns from the posting.",
-                "Do not place vague soft traits like ownership, collaboration, communication, clean code, or maintainable code into requiredSkills unless framed as a concrete engineering practice tied to specific work.",
-                "If a skill/technology is mentioned only in company background text and not in role requirements, prefer keywords over requiredSkills.",
-                "Preserve either/or requirements accurately, for example: distributed systems or cloud infrastructure.",
-                "Prefer specific tools, technologies, domains, and systems over vague terms when specific wording exists.",
+                "keywords: include searchable subjects, tools, methods and important nouns from the posting.",
+                "Include interpersonal skills in requiredSkills when tied to specific required work, such as explaining care plans to patients.",
+                "If a skill is mentioned only in company background text, prefer keywords over requiredSkills.",
+                "Preserve either/or requirements accurately, for example print or digital publishing experience.",
                 "Infer seniorityLevel conservatively when years are explicit:",
                 "0-2 years => Junior-level, 3-5 years => Mid-level, 6+ years => Senior-level.",
                 "If years are not explicit and level is unclear, return null for seniorityLevel.",
                 "summary must be factual, based only on the posting, and no more than 450 characters.",
                 "Each array should contain at most 12 items.",
                 "Each item should be concise, ideally under 90 characters.",
-                "Prefer concrete technologies and role requirements over generic wording.",
+                "Use the specific wording and terminology of this occupation.",
                 ...AI_PROMPT_INJECTION_DEFENSE_LINES,
               ].join(" "),
             },
@@ -197,7 +192,7 @@ export async function analyzeJobDescriptionWithOpenAI(
       },
     });
 
-    if (!response.output_parsed) {
+    if (response.status !== "completed" || !response.output_parsed) {
       throw new JobAnalysisServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI did not return parsed job analysis output.",
@@ -227,7 +222,7 @@ export async function analyzeJobDescriptionWithOpenAI(
       throw error;
     }
 
-    if (error instanceof UnsafeModelOutputError) {
+    if (error instanceof UnsafeModelOutputError || error instanceof ZodError || error instanceof SyntaxError) {
       throw new JobAnalysisServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI returned unsafe job analysis output.",

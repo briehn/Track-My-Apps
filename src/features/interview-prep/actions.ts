@@ -5,9 +5,6 @@ import type { EmploymentType, ExperienceRange, RemoteType } from "@prisma/client
 import { requireUser } from "@/features/auth/require-user";
 import {
   AiUsageFeature,
-  completeAiUsageReservation,
-  releaseAiUsageReservation,
-  reserveAiUsage,
 } from "@/features/ai-usage/quota";
 import {
   analyzeInterviewPrepSchema,
@@ -16,13 +13,14 @@ import {
 } from "@/features/interview-prep/schemas";
 import {
   generateInterviewPrepWithOpenAI,
-  InterviewPrepServiceError,
 } from "@/features/interview-prep/service";
+import { generate, changedSource, type GenerationState } from "@/features/ai-usage/generate";
+import { checkGuidance } from "@/features/job-analysis/check-guidance";
+import { guidanceRevision } from "@/features/job-analysis/revision";
+import { analysisFreshness } from "@/features/job-analysis/staleness";
 import { prisma } from "@/server/db/prisma";
 
-export type GenerateInterviewPrepActionState = {
-  canRetry?: boolean;
-  formError?: string;
+export type GenerateInterviewPrepActionState = GenerationState & {
   report?: InterviewPrepReport;
 };
 
@@ -49,12 +47,6 @@ type JobForInterviewPrep = {
   id: string;
   remoteType: RemoteType | null;
   title: string;
-};
-
-type PersistenceErrorDiagnostics = {
-  code: string | null;
-  message: string | null;
-  name: string | null;
 };
 
 function normalizeNullableText(value: string | null) {
@@ -84,25 +76,6 @@ function normalizeStringList(values: string[]) {
   }
 
   return normalizedValues;
-}
-
-function getPersistenceErrorDiagnostics(error: unknown): PersistenceErrorDiagnostics {
-  if (!error || typeof error !== "object") {
-    return {
-      code: null,
-      message: null,
-      name: null,
-    };
-  }
-
-  return {
-    code: "code" in error && typeof error.code === "string" ? error.code : null,
-    message:
-      "message" in error && typeof error.message === "string"
-        ? error.message
-        : null,
-    name: "name" in error && typeof error.name === "string" ? error.name : null,
-  };
 }
 
 function getDeterministicWarnings(
@@ -166,7 +139,6 @@ export async function generateInterviewPrep(
 
   if (!parsedInput.success) {
     return {
-      canRetry: false,
       formError: "Interview prep could not be generated for this job.",
     };
   }
@@ -179,12 +151,16 @@ export async function generateInterviewPrep(
       },
       select: {
         id: true,
+        description: true,
         company: true,
         title: true,
         remoteType: true,
         employmentType: true,
         analysis: {
           select: {
+            id: true,
+            updatedAt: true,
+            sourceDescriptionHash: true,
             summary: true,
             requiredSkills: true,
             preferredSkills: true,
@@ -200,6 +176,8 @@ export async function generateInterviewPrep(
         userId: user.id,
       },
       select: {
+        id: true,
+        updatedAt: true,
         targetTitle: true,
         yearsOfExperience: true,
         skills: true,
@@ -212,28 +190,19 @@ export async function generateInterviewPrep(
 
   if (!job) {
     return {
-      canRetry: false,
       formError: "This job could not be found.",
     };
   }
 
   if (!job.analysis) {
     return {
-      canRetry: false,
       formError: "Analyze this job description first.",
     };
   }
 
-  const reservation = await reserveAiUsage(user.id, AiUsageFeature.INTERVIEW_PREP);
-  if (reservation.status === "rejected") {
-    return {
-      canRetry: false,
-      formError:
-        reservation.reason === "CONCURRENCY_LIMIT"
-          ? "Another AI request is already processing. Try again shortly."
-          : "You have reached today's AI comparison/prep limit. Try again tomorrow.",
-    };
-  }
+  const revision = guidanceRevision(user.id, job, profile);
+  if (formData.get("revision") !== revision) return changedSource;
+  const freshness = analysisFreshness(job.description, job.analysis.sourceDescriptionHash);
 
   const normalizedJob: JobForInterviewPrep = {
     id: job.id,
@@ -267,7 +236,10 @@ export async function generateInterviewPrep(
     normalizedJob,
   );
 
-  try {
+  if (freshness === "unknown") deterministicWarnings.unshift("The original description for this analysis is unknown.");
+  if (freshness === "stale") deterministicWarnings.unshift("The saved analysis uses an earlier job description.");
+
+  const result = await generate(user.id, AiUsageFeature.INTERVIEW_PREP, "comparison/prep", async () => {
     const report = await generateInterviewPrepWithOpenAI({
       profile: normalizedProfile,
       job: {
@@ -279,110 +251,9 @@ export async function generateInterviewPrep(
       analysis: normalizedJob.analysis,
     });
 
-    try {
-      await completeAiUsageReservation(reservation.reservationId);
-    } catch {
-      console.error("Interview prep usage completion failed", {
-        jobId: normalizedJob.id,
-        userId: user.id,
-      });
-      return {
-        canRetry: true,
-        formError: "The AI interview prep completed, but finalizing it failed. Please try again shortly.",
-      };
-    }
-
-    if (process.env.NODE_ENV === "production") {
-      try {
-        await prisma.jobMatchRun.create({
-          data: {
-            jobId: normalizedJob.id,
-            userId: user.id,
-          },
-        });
-      } catch (error) {
-        const persistenceErrorDiagnostics = getPersistenceErrorDiagnostics(error);
-
-        console.error("Interview prep usage tracking save failed", {
-          jobId: normalizedJob.id,
-          userId: user.id,
-          code: persistenceErrorDiagnostics.code,
-          name: persistenceErrorDiagnostics.name,
-          message: persistenceErrorDiagnostics.message,
-        });
-
-        return {
-          canRetry: true,
-          formError:
-            "Interview prep completed, but saving usage tracking failed. Please try again in a moment.",
-        };
-      }
-    }
-
-    return {
-      canRetry: true,
-      report: mergeInterviewPrepWarnings(report, deterministicWarnings),
-    };
-  } catch (error) {
-    await releaseAiUsageReservation(reservation.reservationId);
-    if (error instanceof InterviewPrepServiceError) {
-      console.error("Interview prep action failed", {
-        code: error.code,
-        jobId: normalizedJob.id,
-        userId: user.id,
-        status: error.details?.status ?? null,
-        providerCode: error.details?.code ?? null,
-        providerName: error.details?.name ?? null,
-        providerRequestId: error.details?.requestId ?? null,
-      });
-
-      switch (error.code) {
-        case "NOT_CONFIGURED":
-          return {
-            canRetry: false,
-            formError: "AI interview prep is not configured right now.",
-          };
-        case "MALFORMED_OUTPUT":
-          return {
-            canRetry: true,
-            formError: "The AI interview prep output could not be validated. Try again.",
-          };
-        case "TIMEOUT":
-          return {
-            canRetry: true,
-            formError: "The AI interview prep request took too long. Please try again.",
-          };
-        case "RATE_LIMITED":
-          return {
-            canRetry: true,
-            formError:
-              "OpenAI is rate-limiting requests right now. Please try again in a few minutes.",
-          };
-        case "QUOTA_EXCEEDED":
-          return {
-            canRetry: false,
-            formError:
-              "AI interview prep is temporarily unavailable due to provider quota limits. Please try again later.",
-          };
-        case "UNAVAILABLE":
-        case "PROVIDER_FAILURE":
-        default:
-          return {
-            canRetry: true,
-            formError:
-              "There was an issue generating interview prep. Please try again later.",
-          };
-      }
-    }
-
-    console.error("Interview prep action failed with unexpected provider error", {
-      jobId: normalizedJob.id,
-      userId: user.id,
-    });
-
-    return {
-      canRetry: true,
-      formError: "There was an issue generating interview prep. Please try again later.",
-    };
-  }
+    return mergeInterviewPrepWarnings(report, deterministicWarnings);
+  });
+  if (!("value" in result)) return result;
+  const failure = await checkGuidance(user.id, job.id, revision);
+  return failure ?? { report: result.value, exhausted: result.exhausted };
 }

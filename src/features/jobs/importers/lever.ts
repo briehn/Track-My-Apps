@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fetchFixedApiJson } from "./fixed-api-json";
 
 import {
   getInferredCompanyWarning,
@@ -23,8 +24,6 @@ const LEVER_API_ORIGINS = {
   EU: "https://api.eu.lever.co",
   GLOBAL: "https://api.lever.co",
 } as const;
-const LEVER_MAX_RESPONSE_BYTES = 1_000_000;
-const LEVER_REQUEST_TIMEOUT_MS = 10_000;
 
 const leverJobResponseSchema = z.object({
   categories: z
@@ -75,40 +74,9 @@ function getLeverApiUrl(source: LeverJobSource) {
 }
 
 async function fetchLeverJson(url: URL): Promise<unknown> {
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(LEVER_REQUEST_TIMEOUT_MS),
-  });
-
-  if (response.status === 404) {
-    throw new LeverApiNotFoundError();
-  }
-
-  if (!response.ok) {
-    throw new Error(`Lever returned ${response.status}.`);
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.toLocaleLowerCase().includes("application/json")) {
-    throw new Error("Lever returned an unexpected response type.");
-  }
-
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > LEVER_MAX_RESPONSE_BYTES) {
-    throw new Error("Lever returned a response that is too large.");
-  }
-
-  const responseBytes = new Uint8Array(await response.arrayBuffer());
-  if (responseBytes.byteLength > LEVER_MAX_RESPONSE_BYTES) {
-    throw new Error("Lever returned a response that is too large.");
-  }
-
-  try {
-    return JSON.parse(new TextDecoder().decode(responseBytes));
-  } catch {
-    throw new Error("Lever returned malformed JSON.");
-  }
+  const { status, json } = await fetchFixedApiJson(url, "skip");
+  if (status === 404) throw new LeverApiNotFoundError();
+  return json;
 }
 
 function normalizeLeverUrl(value: string | null | undefined, fallback: string) {

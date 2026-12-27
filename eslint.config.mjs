@@ -6,6 +6,8 @@ const eslintConfig = [
   ...nextTypeScript,
   {
     ignores: [
+      ".codex/**",
+      "tmp/**",
       ".next/**",
       "node_modules/**",
       "out/**",

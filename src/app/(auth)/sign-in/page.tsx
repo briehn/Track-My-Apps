@@ -1,74 +1,42 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-
+import { MarketingHeader } from "@/components/marketing/marketing-header";
+import { ForgetWorkspace } from "@/features/jobs/components/record-link";
 import { SignInWithGoogleButton } from "@/features/auth/components/auth-buttons";
 import { auth } from "@/features/auth/auth";
 
-const highlights = [
-  "Track applications in one place",
-  "Save job descriptions, statuses, deadlines, and notes",
-  "Review your search progress from a dashboard",
-  "Use grounded AI analysis and profile matching",
-];
+export const metadata = { title: "Sign in | Track My Apps" };
 
-export default async function SignInPage() {
+export default async function SignInPage({ searchParams }: {
+  searchParams: Promise<{ error?: string }>;
+}) {
   const session = await auth();
+  if (session?.user) redirect("/dashboard");
 
-  if (session?.user) {
-    redirect("/dashboard");
-  }
+  const { error } = await searchParams;
+  const jar = await cookies();
+  const ended = jar.has("authjs.session-token") || jar.has("__Secure-authjs.session-token");
+  const message = error === "AccessDenied" || error === "OAuthCallbackError"
+    ? "Sign-in didn’t finish. Try again and choose the Google account you want to use."
+    : error ? "We couldn’t sign you in. Wait a moment and try again."
+    : ended ? "Sign in again to continue. Check your saved changes before repeating an action."
+    : null;
 
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6 sm:py-16">
-      <div className="mx-auto grid w-full max-w-5xl gap-6 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
-        <section className="space-y-6">
-          <p className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Track My Apps
+    <>
+      <ForgetWorkspace />
+      <MarketingHeader signIn />
+      <main id="main-content" tabIndex={-1} className="mx-auto grid min-h-[calc(90dvh-4rem)] w-[92%] max-w-md items-center py-10">
+        <section className="space-y-5 rounded-lg border bg-card p-6 sm:p-9">
+          <h1 className="folio-title">Sign in to Track My Apps</h1>
+          <p className="text-base leading-[1.5625rem] text-muted-foreground">
+            Save a role, plan a follow-up or check your next deadline. Your tracker is private to your Google account.
           </p>
-          <div className="space-y-4">
-            <h1 className="max-w-xl text-4xl font-semibold tracking-tight text-slate-950 sm:text-5xl">
-              Track your job search in one focused workspace.
-            </h1>
-            <p className="max-w-2xl text-base leading-7 text-slate-700 sm:text-lg">
-              Save roles, manage application status, keep notes, and use
-              focused AI helpers without losing sight of the current search.
-            </p>
-          </div>
-
-          <ul className="grid gap-3 sm:grid-cols-2 lg:max-w-2xl">
-            {highlights.map((highlight) => (
-              <li
-                key={highlight}
-                className="rounded-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-700 shadow-sm"
-              >
-                {highlight}
-              </li>
-            ))}
-          </ul>
+          {message && <p role="alert" className="border-l-2 border-accent-foreground bg-accent p-3 text-sm">{message}</p>}
+          <SignInWithGoogleButton />
+          <p className="folio-meta">New here? Your first sign-in creates your workspace. You can start with just a company and a job title.</p>
         </section>
-
-        <section className="rounded-md border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="space-y-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Private workspace
-            </p>
-            <h2 className="text-2xl font-semibold text-slate-950">
-              Sign in or get started
-            </h2>
-            <p className="text-sm leading-6 text-slate-700">
-              Use your Google account to open the tracker and keep your saved
-              jobs private to your account.
-            </p>
-          </div>
-
-          <div className="mt-6">
-            <SignInWithGoogleButton label="Continue with Google" />
-            <p className="mt-3 text-sm leading-6 text-slate-600">
-              No password required. Your saved jobs stay private to your
-              account.
-            </p>
-          </div>
-        </section>
-      </div>
-    </main>
+      </main>
+    </>
   );
 }

@@ -1,32 +1,14 @@
 import { z } from "zod";
 
+import { clearable, optionalDay, optionalField } from "@/lib/form-fields";
 import { safeExternalUrlSchema } from "@/lib/url";
 import { JOB_CONTACT_TYPES, OUTREACH_STATUSES } from "@/features/contacts/options";
 
 const optionalTrimmedString = (maximumLength: number) =>
-  z.preprocess(
-    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
-    z.string().trim().max(maximumLength).optional(),
-  );
+  optionalField(z.string().trim().max(maximumLength, `Use at most ${maximumLength} characters.`));
 
-const optionalProfileUrl = z.preprocess(
-  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
-  safeExternalUrlSchema.optional(),
-);
-
-const optionalEmail = z.preprocess(
-  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
-  z.string().trim().email("Enter a valid email address.").max(254).optional(),
-);
-
-const optionalDate = z.preprocess((value) => {
-  if (typeof value !== "string") {
-    return value;
-  }
-
-  const trimmedValue = value.trim();
-  return trimmedValue === "" ? undefined : new Date(`${trimmedValue}T00:00:00.000Z`);
-}, z.date("Enter a valid date.").optional());
+const optionalProfileUrl = optionalField(safeExternalUrlSchema);
+const optionalEmail = optionalField(z.string().trim().email("Enter a valid email address.").max(254));
 
 const contactFields = {
   name: z.string().trim().min(1, "Name is required.").max(120),
@@ -37,8 +19,8 @@ const contactFields = {
   contactType: z.enum(JOB_CONTACT_TYPES),
   relevanceNotes: optionalTrimmedString(1_000),
   outreachStatus: z.enum(OUTREACH_STATUSES),
-  lastContactedAt: optionalDate,
-  followUpAt: optionalDate,
+  lastContactedAt: optionalDay,
+  followUpAt: optionalDay,
   notes: optionalTrimmedString(2_000),
 };
 
@@ -49,17 +31,31 @@ export const createJobContactSchema = z.object({
 
 export type CreateJobContactInput = z.infer<typeof createJobContactSchema>;
 
-export const updateJobContactSchema = createJobContactSchema.extend({
+export const updateJobContactSchema = z.object({
+  jobId: createJobContactSchema.shape.jobId,
+  name: contactFields.name.optional(),
+  contactType: contactFields.contactType.optional(),
+  outreachStatus: contactFields.outreachStatus.optional(),
+  title: clearable(contactFields.title),
+  company: clearable(contactFields.company),
+  profileUrl: clearable(optionalProfileUrl),
+  email: clearable(optionalEmail),
+  relevanceNotes: clearable(contactFields.relevanceNotes),
+  notes: clearable(contactFields.notes),
+  lastContactedAt: clearable(optionalDay),
+  followUpAt: clearable(optionalDay),
   contactId: z.string().min(1, "Contact is required."),
 });
 
 export type UpdateJobContactInput = z.infer<typeof updateJobContactSchema>;
 
-export const deleteJobContactSchema = z.object({
+const contactTarget = z.object({
   jobId: z.string().min(1, "Job is required."),
   contactId: z.string().min(1, "Contact is required."),
 });
 
-export const updateOutreachStatusSchema = deleteJobContactSchema.extend({
+export const deleteJobContactSchema = contactTarget.extend({ confirmDelete: z.literal("on") });
+
+export const updateOutreachStatusSchema = contactTarget.extend({
   outreachStatus: z.enum(OUTREACH_STATUSES),
 });

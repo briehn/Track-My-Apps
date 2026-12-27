@@ -7,6 +7,23 @@ import {
 } from "@/features/jobs/list-params";
 
 describe("normalizeJobsSearchParams", () => {
+  it("drops only incompatible stages and combines repeated, CSV and legacy values", () => {
+    const input = {
+      statuses: ["OFFER,ARCHIVED,SAVED", "SAVED,APPLIED"],
+      remoteTypes: ["ONSITE", "HYBRID,ONSITE"],
+      remoteType: "REMOTE",
+      employmentTypes: ["CONTRACT", "TEMPORARY,INTERNSHIP"],
+      employmentType: "CONTRACT",
+    };
+    const active = normalizeJobsSearchParams(input);
+    expect(active.statuses).toEqual(["OFFER", "SAVED", "APPLIED"]);
+    expect(active.remoteTypes).toEqual(["ONSITE", "HYBRID", "REMOTE"]);
+    expect(active.employmentTypes).toEqual(["CONTRACT", "TEMPORARY", "INTERNSHIP"]);
+    expect(normalizeJobsSearchParams({ ...input, status: "archived" })).toEqual({
+      ...active, view: "archived", statuses: [],
+    });
+  });
+
   it("normalizes archived view and defaults", () => {
     const result = normalizeJobsSearchParams({
       status: "archived",

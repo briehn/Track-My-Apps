@@ -1,18 +1,20 @@
+import { dayKey } from "@/lib/calendar";
 import type { JobImportSeed } from "@/features/jobs/schemas";
 
 export const jobFormFieldNames = [
   "company",
   "title",
   "location",
+  "url",
   "remoteType",
   "employmentType",
-  "source",
-  "url",
   "salaryMin",
   "salaryMax",
   "salaryCurrency",
-  "description",
+  "source",
   "deadline",
+  "followUpAt",
+  "description",
 ] as const;
 
 export type JobFormFieldName = (typeof jobFormFieldNames)[number];
@@ -24,7 +26,7 @@ export type JobFormFieldErrors = Partial<
 export type JobFormValues = Partial<Record<JobFormFieldName, string>>;
 
 function toDateInputValue(date: Date | undefined) {
-  return date?.toISOString().slice(0, 10);
+  return date ? dayKey(date) : undefined;
 }
 
 export function toJobFormValues(seed: JobImportSeed): JobFormValues {
@@ -41,6 +43,7 @@ export function toJobFormValues(seed: JobImportSeed): JobFormValues {
     salaryCurrency: seed.salaryCurrency,
     description: seed.description,
     deadline: toDateInputValue(seed.deadline),
+    followUpAt: toDateInputValue(seed.followUpAt),
   };
 }
 

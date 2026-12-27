@@ -1,5 +1,4 @@
-const FORMULA_PREFIX = /^[=+\-@]/;
-const LEADING_SPREADSHEET_IGNORABLE_CHARACTERS = /^[\u0000-\u0020]+/;
+const FORMULA_PREFIX = /^[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠]/u;
 
 /**
  * Preserves export text while preventing spreadsheet applications from treating
@@ -16,6 +15,5 @@ export function sanitizeSpreadsheetCellText(value: string | null | undefined) {
     return "";
   }
 
-  const firstMeaningfulValue = trimmedValue.replace(LEADING_SPREADSHEET_IGNORABLE_CHARACTERS, "");
-  return FORMULA_PREFIX.test(firstMeaningfulValue) ? `'${trimmedValue}` : trimmedValue;
+  return FORMULA_PREFIX.test(trimmedValue) ? `'${trimmedValue}` : trimmedValue;
 }

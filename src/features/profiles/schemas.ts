@@ -13,21 +13,14 @@ export const MIN_PROFILE_RESUME_EXTRACTION_CHARS = 200;
 export const MAX_PROFILE_RESUME_EXTRACTION_CHARS = 12_000;
 const MAX_PROFILE_SUGGESTED_SKILLS = 20;
 
-const optionalTrimmedString = z.preprocess(
-  (value) =>
-    value === null || (typeof value === "string" && value.trim() === "")
-      ? undefined
-      : value,
-  z.string().trim().optional(),
-);
+export const MAX_RESUME_UPLOAD_BYTES = 3 * 1024 * 1024;
 
-const optionalUrl = z.preprocess(
-  (value) =>
-    value === null || (typeof value === "string" && value.trim() === "")
-      ? undefined
-      : value,
-  safeExternalUrlSchema.optional(),
-);
+function blankToNull(value: unknown) {
+  return typeof value === "string" && !value.trim() ? null : value;
+}
+
+const optionalTrimmedString = z.preprocess(blankToNull, z.string().trim().nullable()).optional();
+const optionalUrl = z.preprocess(blankToNull, safeExternalUrlSchema.nullable()).optional();
 
 function dedupeStringsCaseInsensitive(values: string[]) {
   const seen = new Set<string>();
@@ -171,19 +164,10 @@ function normalizeUrlOrNull(value: string | null) {
   return isSafeExternalUrl(trimmedValue) ? trimmedValue : null;
 }
 
-function normalizeWorkPreferencesInput(value: unknown) {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return dedupeWorkPreferences(
-    value.filter((entry): entry is WorkPreferenceOption => typeof entry === "string"),
-  );
-}
-
-const targetTitleOptionSchema = z
-  .union([z.enum(TARGET_TITLE_OPTIONS), z.literal(TARGET_TITLE_OTHER_OPTION)])
-  .optional();
+const targetTitleOptionSchema = z.preprocess(
+  blankToNull,
+  z.union([z.enum(TARGET_TITLE_OPTIONS), z.literal(TARGET_TITLE_OTHER_OPTION)]).nullable(),
+).optional();
 
 const targetTitleFieldsSchema = z
   .object({
@@ -223,15 +207,16 @@ function isProfileFormFieldName(value: string): value is ProfileFormFieldName {
 export const profileFormInputSchema = targetTitleFieldsSchema.and(
   z.object({
     locationPreference: optionalTrimmedString,
-    workPreferences: z.preprocess(
-      normalizeWorkPreferencesInput,
-      z.array(z.enum(["ONSITE", "HYBRID", "REMOTE"])).max(3),
-    ),
-    yearsOfExperience: z.enum(YEARS_OF_EXPERIENCE_OPTIONS).optional(),
-    skills: z.preprocess(
-      (value) => (typeof value === "string" ? normalizeSkillsInput(value) : value),
-      z.array(z.string().min(1)).max(100, "Enter 100 skills or fewer."),
-    ),
+    workPreferences: z.array(z.enum(["ONSITE", "HYBRID", "REMOTE"]))
+      .transform(dedupeWorkPreferences)
+      .optional(),
+    yearsOfExperience: z.preprocess(
+      blankToNull,
+      z.enum(YEARS_OF_EXPERIENCE_OPTIONS).nullable(),
+    ).optional(),
+    skills: z.string().transform(normalizeSkillsInput)
+      .pipe(z.array(z.string().min(1)).max(100, "Enter 100 skills or fewer."))
+      .optional(),
     experienceSummary: optionalTrimmedString,
     resumeText: optionalTrimmedString,
     portfolioUrl: optionalUrl,
@@ -240,21 +225,28 @@ export const profileFormInputSchema = targetTitleFieldsSchema.and(
   })
 );
 
+export function readProfilePatch(form: FormData) {
+  const values: Record<string, unknown> = {};
+  for (const key of PROFILE_FORM_FIELD_NAMES) {
+    if (key === "workPreferences") {
+      if (form.has(key) || form.get("workPreferencesPresent") === "1") {
+        values[key] = form.getAll(key);
+      }
+    } else if (form.has(key)) {
+      values[key] = form.get(key);
+    }
+  }
+  return profileFormSchema.safeParse(values);
+}
+
 export function toProfileInput(input: z.infer<typeof profileFormInputSchema>) {
+  const { targetTitleOption, targetTitleOther, ...patch } = input;
+  if (targetTitleOption === undefined) return patch;
   return {
-    targetTitle:
-      input.targetTitleOption === TARGET_TITLE_OTHER_OPTION
-        ? input.targetTitleOther
-        : input.targetTitleOption,
-    locationPreference: input.locationPreference,
-    workPreferences: input.workPreferences,
-    yearsOfExperience: input.yearsOfExperience,
-    skills: input.skills,
-    experienceSummary: input.experienceSummary,
-    resumeText: input.resumeText,
-    portfolioUrl: input.portfolioUrl,
-    githubUrl: input.githubUrl,
-    linkedinUrl: input.linkedinUrl,
+    ...patch,
+    targetTitle: targetTitleOption === TARGET_TITLE_OTHER_OPTION
+      ? targetTitleOther
+      : targetTitleOption,
   };
 }
 

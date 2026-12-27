@@ -1,4 +1,5 @@
 import { parseDocument } from "htmlparser2";
+import { postingDeadline } from "@/features/jobs/importers/deadline";
 
 import { safeExternalUrlSchema } from "@/lib/url";
 import { normalizeImportedEmploymentType } from "@/features/jobs/importers/employment-type";
@@ -213,26 +214,6 @@ function normalizeBaseSalary(baseSalary: unknown, fallbackCurrency: unknown) {
   };
 }
 
-function normalizeDeadline(value: unknown) {
-  const dateValue = getNonEmptyString(value);
-  if (!dateValue) {
-    return { deadline: undefined, warning: undefined };
-  }
-
-  const deadline = new Date(dateValue);
-  if (Number.isNaN(deadline.getTime())) {
-    return {
-      deadline: undefined,
-      warning: {
-        code: "INVALID_APPLICATION_DEADLINE",
-        message: "The structured application deadline was invalid and was omitted.",
-      } satisfies JobImportWarning,
-    };
-  }
-
-  return { deadline, warning: undefined };
-}
-
 function normalizeExternalJobUrl(value: unknown, fallback: string) {
   const urlValue = getNonEmptyString(value);
   if (!urlValue) {
@@ -283,7 +264,10 @@ function toJobImportSeed(source: JsonLdJobSource, jobPosting: JsonLdObject) {
   const employmentType = normalizeImportedEmploymentType(getNonEmptyString(employmentTypeValue));
   const normalizedUrl = normalizeExternalJobUrl(jobPosting.url, source.canonicalUrl);
   const normalizedSalary = normalizeBaseSalary(jobPosting.baseSalary, jobPosting.salaryCurrency);
-  const normalizedDeadline = normalizeDeadline(jobPosting.validThrough);
+  const normalizedDeadline = postingDeadline(
+    getNonEmptyString(jobPosting.validThrough),
+    "The structured application deadline was invalid and was omitted.",
+  );
 
   if (normalizedUrl.warning) {
     warnings.push(normalizedUrl.warning);

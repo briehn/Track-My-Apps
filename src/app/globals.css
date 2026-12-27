@@ -5,180 +5,61 @@
 
 :root {
   color-scheme: light;
-  background: #f8fafc;
-  color: #020617;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
-
-* {
-  box-sizing: border-box;
-}
-
-html {
-  min-height: 100%;
-}
-
-body {
-  min-height: 100vh;
-  margin: 0;
-  background: #f8fafc;
-  cursor: default;
-  color: #020617;
+  --font-sans: var(--font-dm), Arial, system-ui, sans-serif;
+  --font-display: var(--font-news), Georgia, serif;
+  --background: #faf9f6;
+  --foreground: #302634;
+  --card: #fff;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --muted: #f2f0ed;
+  --muted-foreground: #665e68;
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: #ffede1;
+  --accent-foreground: #ac391d;
+  --primary: #38283a;
+  --primary-foreground: #fff;
+  --destructive: #ad2436;
+  --deadline: #904210;
+  --reminder: #255e96;
+  --contact: #70468c;
+  --success: #096458;
+  --border: #e2dfdb;
+  --input: #8c8388;
+  --ring: #1662ac;
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
-}
-
-.dark body {
-  background: #0b1220;
-  color: #e2e8f0;
-}
-
-a[href],
-button:not(:disabled),
-select,
-input[type="checkbox"],
-input[type="radio"] {
-  cursor: pointer;
-}
-
-input:not([type="checkbox"]):not([type="radio"]),
-textarea {
-  cursor: text;
-}
-
-.dark .bg-white {
-  background-color: #0f172a;
-}
-
-.dark .bg-slate-50 {
-  background-color: #111b2e;
-}
-
-.dark .bg-slate-100 {
-  background-color: #1e293b;
-}
-
-.dark .border-slate-200 {
-  border-color: #334155;
-}
-
-.dark .border-slate-300 {
-  border-color: #475569;
-}
-
-.dark .text-slate-950 {
-  color: #f8fafc;
-}
-
-.dark .text-slate-900 {
-  color: #e2e8f0;
-}
-
-.dark .text-slate-800 {
-  color: #dbeafe;
-}
-
-.dark .text-slate-700 {
-  color: #cbd5e1;
-}
-
-.dark .text-slate-600 {
-  color: #94a3b8;
-}
-
-.dark .text-slate-500 {
-  color: #94a3b8;
-}
-
-.dark .text-slate-400 {
-  color: #64748b;
-}
-
-.dark .hover\:bg-slate-50:hover,
-.dark .hover\:bg-slate-100:hover {
-  background-color: #1e293b;
+  --background: #1d1920;
+  --foreground: #faf6f3;
+  --card: #28232c;
+  --muted: #342e38;
+  --muted-foreground: #c2b8c4;
+  --accent: #462b2a;
+  --accent-foreground: #ffad86;
+  --primary: #ffc19d;
+  --primary-foreground: #2b1822;
+  --destructive: #ff969c;
+  --deadline: #ffc17b;
+  --reminder: #91cafd;
+  --contact: #d8aff8;
+  --success: #7bdac3;
+  --border: #443d48;
+  --input: #9f919e;
+  --ring: #90caff;
 }
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: var(--font-sans);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
+  --font-sans: var(--font-dm), Arial, system-ui, sans-serif;
+  --font-display: var(--font-news), Georgia, serif;
+  --color-deadline: var(--deadline);
+  --color-reminder: var(--reminder);
+  --color-contact: var(--contact);
+  --color-success: var(--success);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -197,23 +78,158 @@ textarea {
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-md: 0.4375rem;
+  --radius-lg: 0.625rem;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
+
+  html,
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+    min-height: 100%;
+    scroll-padding-block: 0.625rem;
   }
-  html {
-    @apply font-sans;
+
+  body {
+    min-height: 100dvh;
+    font-size: 0.9375rem;
+    line-height: 1.375rem;
+    font-weight: 450;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  :where(a[href], button, summary, select, input[type=checkbox], input[type=radio]):not(:disabled) {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  :where(input[type=checkbox], input[type=radio]) {
+    accent-color: var(--accent-foreground);
+  }
+}
+
+@layer components {
+  .folio-title,
+  .folio-identity {
+    font: 550 2.125rem/2.375rem var(--font-display);
+    letter-spacing: -0.035em;
+  }
+
+  .folio-identity {
+    font-size: 2.375rem;
+    line-height: 2.6875rem;
+  }
+
+  @media (max-width: 730px) {
+    .folio-title,
+    .folio-identity {
+      font-size: 1.75rem;
+      line-height: 2.0625rem;
+    }
+
+    .folio-identity[data-role] {
+      font: 700 1.375rem/1.6875rem var(--font-sans);
+    }
+  }
+
+  .folio-section {
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  .folio-meta {
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
+
+  .folio-field {
+    @apply block w-full min-w-0 min-h-10 rounded-md border border-input bg-card px-3 py-2 text-card-foreground;
+    font-size: 0.9375rem;
+    line-height: 1.375rem;
+  }
+
+  .folio-field::placeholder {
+    color: var(--muted-foreground);
+  }
+
+  /* WebKit can let native control text extend the page at large text sizes. */
+  select.folio-field,
+  .folio-field[type="file"] {
+    contain: paint;
+    text-overflow: ellipsis;
+  }
+
+  .folio-field::file-selector-button {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .folio-field[aria-invalid="true"] {
+    border-color: var(--destructive);
+  }
+
+  .folio-field:disabled,
+  .folio-item[data-disabled] {
+    @apply cursor-not-allowed bg-muted text-muted-foreground;
+  }
+
+  .folio-menu {
+    @apply z-50 min-w-48 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg;
+    min-width: min(12rem, var(--available-width));
+    max-width: min(24rem, var(--available-width));
+    max-height: var(--available-height);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 0.375rem;
+  }
+
+  .folio-item {
+    @apply flex min-h-9 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm leading-5 font-medium select-none;
+  }
+
+  .folio-item[data-highlighted],
+  .folio-item[data-popup-open] {
+    background: var(--muted);
+  }
+
+  @media (pointer: coarse) {
+    .folio-field,
+    .folio-item {
+      min-height: 2.75rem;
+    }
+
+    .folio-field {
+      font-size: 1rem;
+    }
+  }
+}
+
+/* Keep a real outline in forced colors. */
+:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.folio-item:focus-visible,
+[data-slot="accordion-trigger"]:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }

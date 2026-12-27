@@ -47,6 +47,13 @@ const securityHeaders: SecurityHeader[] = [
 ];
 
 const nextConfig: NextConfig = {
+  // A parent checkout can have a different lockfile and generated Prisma client.
+  turbopack: { root: __dirname },
+  outputFileTracingRoot: __dirname,
+  // Development request URLs and Server Function arguments can contain private drafts.
+  logging: { incomingRequests: false, serverFunctions: false },
+  serverExternalPackages: ["pdf-parse"],
+  experimental: { serverActions: { bodySizeLimit: "4mb" } },
   async headers() {
     return [
       {

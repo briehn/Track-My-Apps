@@ -1,22 +1,10 @@
-import { LinkButton } from "@/components/ui/link-button";
+import { requireUser } from "@/features/auth/require-user";
 import { BulkJobUrlImportWorkflow } from "@/features/jobs/components/bulk-job-url-import-workflow";
+import { issueDraft } from "@/lib/writes";
 
-export default function BulkAddJobsPage() {
-  return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-950">Bulk add jobs</h1>
-          <p className="mt-1 max-w-3xl text-sm text-slate-600">
-            Paste job posting URLs, review the imported details, and choose which jobs to add.
-          </p>
-        </div>
-        <LinkButton href="/jobs" variant="secondary">
-          Back to jobs
-        </LinkButton>
-      </div>
+export const metadata = { title: "Add jobs from links | Track My Apps" };
 
-      <BulkJobUrlImportWorkflow />
-    </div>
-  );
+export default async function BulkAddJobsPage() {
+  const user = await requireUser();
+  return <BulkJobUrlImportWorkflow draftToken={issueDraft(user.id, "bulk")} />;
 }

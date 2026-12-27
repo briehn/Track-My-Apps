@@ -10,10 +10,11 @@ const THEME_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 function applyThemePreference(preference: Theme) {
   document.documentElement.classList.toggle("dark", preference === "dark");
   document.documentElement.dataset.theme = preference;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", preference === "dark" ? "#1d1920" : "#faf9f6");
 }
 
 function persistManualTheme(theme: Theme) {
-  localStorage.setItem(THEME_STORAGE_KEY, theme);
+  try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* Cookie still works. */ }
   document.cookie = `${THEME_COOKIE_KEY}=${theme}; path=/; max-age=${THEME_COOKIE_MAX_AGE_SECONDS}; samesite=lax`;
 }
 
@@ -98,7 +99,7 @@ export function ThemeToggle({
       }}
       aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
       title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-      className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-900 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 dark:focus:ring-slate-500 dark:focus:ring-offset-slate-950"
+      className="inline-grid size-9 place-items-center rounded-md hover:bg-muted sm:size-10"
     >
       {isDark ? <SunIcon /> : <MoonIcon />}
     </button>

@@ -1,3 +1,4 @@
+import { issueDraft } from "@/lib/writes";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -32,6 +33,7 @@ import { reviewBulkJobUrls } from "@/features/jobs/bulk-job-url-import-actions";
 const nominalUrl = "https://jobs.gem.com/nominal/am9icG9zdDrl9lWhYeSFOCTw_muGyNcp";
 
 beforeEach(() => {
+  vi.stubEnv("NEXTAUTH_SECRET", "synthetic");
   mocks.canStartBulkJobUrlImport.mockResolvedValue(true);
   mocks.findMany.mockResolvedValue([]);
   mocks.importJobFromUrl.mockResolvedValue({
@@ -56,7 +58,7 @@ beforeEach(() => {
 
 describe("reviewBulkJobUrls", () => {
   it("passes the normal Gem URL into the importer and returns a Gem review item", async () => {
-    const result = await reviewBulkJobUrls(nominalUrl);
+    const result = await reviewBulkJobUrls(nominalUrl, issueDraft("current-user", "bulk"));
 
     expect(mocks.canStartBulkJobUrlImport).toHaveBeenCalledWith("current-user");
     expect(mocks.importJobFromUrl).toHaveBeenCalledWith(nominalUrl);

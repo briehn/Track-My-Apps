@@ -14,11 +14,13 @@ const BLOCK_TAGS = new Set([
   "section",
 ]);
 const IGNORED_TAGS = new Set(["script", "style", "noscript"]);
+const MAX_DESCRIPTION_DEPTH = 128;
+const MAX_DESCRIPTION_CHARS = 1_000_000;
 
 type ImportedHtmlNode = ReturnType<typeof parseDocument>["children"][number];
 
 function hasEncodedHtmlTag(value: string) {
-  return /&(?:amp;)?lt;\s*\/?\s*[a-z][a-z0-9:-]*(?:\s|&(?:amp;)?gt;)/i.test(value);
+  return /&(?:amp;)?lt;\s*(?:\/\s*)?[a-z][a-z0-9:-]*(?:\s|&(?:amp;)?gt;)/i.test(value);
 }
 
 function decodeEncodedMarkupLayer(value: string) {
@@ -60,18 +62,32 @@ function normalizePlainText(value: string) {
 
 export function normalizeImportedHtmlToPlainText(content: string) {
   const document = parseDocument(unwrapEncodedMarkup(content), { decodeEntities: true });
-  let output = "";
+  const parts: string[] = [];
+  let length = 0;
+  let tail = "";
 
-  const appendBreak = (count = 1) => {
-    if (!output.endsWith("\n".repeat(count))) {
-      output = output.replace(/\n+$/, "") + "\n".repeat(count);
+  const append = (text: string) => {
+    length += text.length;
+    if (length > MAX_DESCRIPTION_CHARS) {
+      throw new RangeError("Imported description exceeds the text limit.");
     }
+    parts.push(text);
+    // Only the last two characters matter for paragraph spacing.
+    tail = (tail + text.slice(-2)).slice(-2);
   };
 
-  const visit = (nodes: ImportedHtmlNode[], listDepth = 0): void => {
+  const appendBreak = (count = 1) => {
+    if (!tail.endsWith("\n")) append("\n");
+    if (count === 2 && !tail.endsWith("\n\n")) append("\n");
+  };
+
+  const visit = (nodes: ImportedHtmlNode[], depth = 0, listDepth = 0): void => {
+    if (depth > MAX_DESCRIPTION_DEPTH) {
+      throw new RangeError("Imported description exceeds the nesting limit.");
+    }
     for (const node of nodes) {
       if (node.type === "text") {
-        output += node.data;
+        append(node.data);
         continue;
       }
 
@@ -90,28 +106,29 @@ export function normalizeImportedHtmlToPlainText(content: string) {
       if (tagName === "ul" || tagName === "ol") {
         const listBreakCount = listDepth > 0 ? 1 : 2;
         appendBreak(listBreakCount);
-        visit(node.children, listDepth + 1);
+        visit(node.children, depth + 1, listDepth + 1);
         appendBreak(listBreakCount);
         continue;
       }
       if (tagName === "li") {
         appendBreak();
-        output += `${"  ".repeat(Math.max(0, listDepth - 1))}- `;
-        visit(node.children, listDepth);
+        // normalizePlainText retains exactly one indent for any nested item.
+        append(listDepth > 1 ? "  - " : "- ");
+        visit(node.children, depth + 1, listDepth);
         appendBreak();
         continue;
       }
       if (BLOCK_TAGS.has(tagName)) {
         appendBreak(2);
-        visit(node.children, listDepth);
+        visit(node.children, depth + 1, listDepth);
         appendBreak(2);
         continue;
       }
 
-      visit(node.children, listDepth);
+      visit(node.children, depth + 1, listDepth);
     }
   };
 
   visit(document.children);
-  return normalizePlainText(output);
+  return normalizePlainText(parts.join(""));
 }

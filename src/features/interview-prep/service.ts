@@ -8,6 +8,7 @@ import {
   InternalServerError,
   RateLimitError,
 } from "openai";
+import { ZodError } from "zod";
 import { zodTextFormat } from "openai/helpers/zod";
 
 import { createOpenAiClient } from "@/features/ai-usage/openai-client";
@@ -125,10 +126,6 @@ function logProviderFailure(
   console.error("Interview prep OpenAI request failed", {
     category,
     status: details.status,
-    code: details.code,
-    name: details.name,
-    message: details.message,
-    requestId: details.requestId,
   });
 }
 
@@ -205,6 +202,7 @@ export async function generateInterviewPrepWithOpenAI(
 
   try {
     const response = await openai.responses.parse({
+      store: false,
       model,
       max_output_tokens: 1400,
       input: [
@@ -223,7 +221,8 @@ export async function generateInterviewPrepWithOpenAI(
                 "Do not guarantee interview success, qualification, or hiring outcomes.",
                 "Keep tone coaching-oriented, practical, and non-absolute.",
                 "prepSummary should be concise and grounded in the provided data.",
-                "likelyTechnicalQuestions should contain probable role-specific technical questions when applicable.",
+                "Use the terminology of this occupation. Ask practical questions about the work described, whatever the industry.",
+                "Include technical topics and likelyTechnicalQuestions only when the job analysis supports them. Otherwise return an empty array for likelyTechnicalQuestions.",
                 "likelyBehavioralQuestions should focus on behavioral themes likely for this role.",
                 "roleSpecificTalkingPoints should suggest truthful themes the user can discuss if supported by their data.",
                 "topicsToReview should list concrete subjects the user should revisit before interviews.",
@@ -260,7 +259,7 @@ export async function generateInterviewPrepWithOpenAI(
       },
     });
 
-    if (!response.output_parsed) {
+    if (response.status !== "completed" || !response.output_parsed) {
       throw new InterviewPrepServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI did not return parsed interview prep output.",
@@ -274,7 +273,7 @@ export async function generateInterviewPrepWithOpenAI(
       throw error;
     }
 
-    if (error instanceof UnsafeModelOutputError) {
+    if (error instanceof UnsafeModelOutputError || error instanceof ZodError || error instanceof SyntaxError) {
       throw new InterviewPrepServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI returned unsafe interview prep output.",

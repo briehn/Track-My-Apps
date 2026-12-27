@@ -8,6 +8,7 @@ import {
   InternalServerError,
   RateLimitError,
 } from "openai";
+import { ZodError } from "zod";
 import { zodTextFormat } from "openai/helpers/zod";
 
 import { createOpenAiClient } from "@/features/ai-usage/openai-client";
@@ -124,10 +125,6 @@ function logProviderFailure(
   console.error("Job match OpenAI request failed", {
     category,
     status: details.status,
-    code: details.code,
-    name: details.name,
-    message: details.message,
-    requestId: details.requestId,
   });
 }
 
@@ -175,6 +172,7 @@ export async function analyzeProfileJobMatchWithOpenAI(
 
   try {
     const response = await openai.responses.parse({
+      store: false,
       model,
       max_output_tokens: 1200,
       input: [
@@ -185,7 +183,7 @@ export async function analyzeProfileJobMatchWithOpenAI(
               type: "input_text",
               text: [
                 "You compare a saved user profile against a saved job analysis.",
-                "This is for general job seekers, not only software roles.",
+                "Use the terminology of this occupation. Compare job-relevant practices, credentials and skills across industries. Include technical topics only when supported by the role requirements.",
                 "Base the report only on the provided saved profile fields and saved job analysis.",
                 "Do not fabricate skills, years of experience, certifications, projects, employment history, or achievements.",
                 "Treat missing evidence as missing evidence.",
@@ -230,7 +228,7 @@ export async function analyzeProfileJobMatchWithOpenAI(
       },
     });
 
-    if (!response.output_parsed) {
+    if (response.status !== "completed" || !response.output_parsed) {
       throw new JobMatchServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI did not return parsed job match output.",
@@ -262,7 +260,7 @@ export async function analyzeProfileJobMatchWithOpenAI(
       throw error;
     }
 
-    if (error instanceof UnsafeModelOutputError) {
+    if (error instanceof UnsafeModelOutputError || error instanceof ZodError || error instanceof SyntaxError) {
       throw new JobMatchServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI returned unsafe job match output.",

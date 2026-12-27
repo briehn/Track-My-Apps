@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fetchFixedApiJson } from "./fixed-api-json";
 
 import { normalizeImportedEmploymentType } from "@/features/jobs/importers/employment-type";
 import type { FourDayWeekJobSource } from "@/features/jobs/importers/job-url";
@@ -7,8 +8,6 @@ import { inferImportedRemoteType } from "@/features/jobs/importers/work-mode";
 import { jobImportSeedSchema, type JobImportSeed } from "@/features/jobs/schemas";
 
 const FOUR_DAY_WEEK_API_ORIGIN = "https://4dayweek.io";
-const FOUR_DAY_WEEK_MAX_RESPONSE_BYTES = 1_000_000;
-const FOUR_DAY_WEEK_REQUEST_TIMEOUT_MS = 10_000;
 
 class FourDayWeekPostingUnavailableError extends Error {
   constructor() {
@@ -55,40 +54,9 @@ function getFourDayWeekApiUrl(source: FourDayWeekJobSource) {
 }
 
 async function fetchFourDayWeekJson(url: URL): Promise<unknown> {
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(FOUR_DAY_WEEK_REQUEST_TIMEOUT_MS),
-  });
-
-  if (response.status === 404) {
-    throw new FourDayWeekPostingUnavailableError();
-  }
-
-  if (!response.ok) {
-    throw new Error(`4 Day Week returned ${response.status}.`);
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.toLocaleLowerCase().includes("application/json")) {
-    throw new Error("4 Day Week returned an unexpected response type.");
-  }
-
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > FOUR_DAY_WEEK_MAX_RESPONSE_BYTES) {
-    throw new Error("4 Day Week returned a response that is too large.");
-  }
-
-  const responseBytes = new Uint8Array(await response.arrayBuffer());
-  if (responseBytes.byteLength > FOUR_DAY_WEEK_MAX_RESPONSE_BYTES) {
-    throw new Error("4 Day Week returned a response that is too large.");
-  }
-
-  try {
-    return JSON.parse(new TextDecoder().decode(responseBytes));
-  } catch {
-    throw new Error("4 Day Week returned malformed JSON.");
-  }
+  const { status, json } = await fetchFixedApiJson(url, "read");
+  if (status === 404) throw new FourDayWeekPostingUnavailableError();
+  return json;
 }
 
 function getNonEmptyString(value: unknown) {

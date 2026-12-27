@@ -7,6 +7,7 @@ const baseJob = {
   company: "Algolia",
   title: "Software Engineer",
   status: "APPLIED" as const,
+  previousStatus: null,
   url: "https://jobs.example.com/roles/123",
 };
 
@@ -28,11 +29,14 @@ describe("getJobQuickActions", () => {
     });
   });
 
-  it("uses Archive for active jobs and Unarchive for archived jobs", () => {
+  it("names the destination, defaulting unknown archive history to Saved", () => {
     expect(getJobQuickActions(baseJob).archiveLabel).toBe("Archive");
     expect(
       getJobQuickActions({ ...baseJob, status: "ARCHIVED" }).archiveLabel,
-    ).toBe("Unarchive");
+    ).toBe("Restore to Saved");
+    expect(
+      getJobQuickActions({ ...baseJob, status: "ARCHIVED", previousStatus: "REJECTED" }).archiveLabel,
+    ).toBe("Restore to Rejected");
   });
 
   it("only exposes safe job-posting URLs", () => {

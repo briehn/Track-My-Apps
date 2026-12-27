@@ -1,71 +1,76 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useJobNavigation } from "./record-link";
+
+import { useRef, useState } from "react";
+import { useJobStage } from "./use-job-stage";
+import { restoreDestination, statusLabels, type ApplicationStatus } from "@/features/jobs/status";
 
 import { Button } from "@/components/ui/button";
 import { JobDeleteDialog } from "@/features/jobs/components/job-delete-dialog";
-import {
-  archiveJob,
-  type JobManagementActionState,
-} from "@/features/jobs/actions";
-
 type JobManagementActionsProps = {
   company: string;
   jobId: string;
-  isArchived: boolean;
+  status: ApplicationStatus;
+  previousStatus: ApplicationStatus | null;
+  updatedAt: Date;
   title: string;
 };
-
-const initialArchiveState: JobManagementActionState = {};
 
 export function JobManagementActions({
   company,
   jobId,
-  isArchived,
+  status,
+  previousStatus,
+  updatedAt,
   title,
 }: JobManagementActionsProps) {
-  const [archiveState, archiveAction, isArchiving] = useActionState(
-    archiveJob,
-    initialArchiveState,
-  );
+  const trigger = useRef<HTMLButtonElement>(null);
+  const stageTrigger = useRef<HTMLButtonElement>(null);
+  const { back } = useJobNavigation();
+  const { state, choose, pending, dialog } = useJobStage({ id: jobId, status, updatedAt }, stageTrigger);
+  const archived = status === "ARCHIVED";
+  const destination = restoreDestination(previousStatus);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
   return (
     <div className="space-y-4">
-      <form action={archiveAction} className="space-y-2">
-        <input type="hidden" name="jobId" value={jobId} />
-        <div className="space-y-1">
-          <p className="text-sm font-medium text-slate-950 dark:text-slate-100">Archive job</p>
-          <p className="text-xs leading-5 text-slate-600 dark:text-slate-400">
-            Archived jobs leave the active list but remain available from the archived view.
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 grow basis-80 text-sm text-muted-foreground">
+          {archived
+            ? (previousStatus ? "Previous stage · " + statusLabels[previousStatus] + ". " : "Previous stage unknown. ") +
+              "Choose a stage and review dates before restoring."
+            : "Archiving pauses all dates on this job and its contacts. They stay available in the archive."}
+        </p>
+        {state.formError && !dialog && (
+          <p className="text-sm text-destructive" role="alert">
+            {state.formError}{" "}
+            <a className="underline" href={`/jobs/${jobId}`} target="_blank" rel="noreferrer">Compare in a new tab</a>
           </p>
-        </div>
-        {archiveState.formError ? (
-          <p className="text-sm text-red-600" role="alert">
-            {archiveState.formError}
-          </p>
-        ) : null}
-        {isArchived ? (
-          <p className="text-sm text-emerald-800 dark:text-emerald-200">
-            This job is archived. You can move it back to active using the status control above.
-          </p>
-        ) : (
-          <Button type="submit" variant="secondary" size="sm" disabled={isArchiving}>
-            {isArchiving ? "Archiving..." : "Archive Job"}
-          </Button>
         )}
-      </form>
+        <Button
+          ref={stageTrigger}
+          data-leaves-page={archived ? undefined : true}
+          type="button"
+          variant="secondary"
+          disabled={pending || state.conflict}
+          onClick={() => archived ? choose(destination) : choose("ARCHIVED", back)}
+        >
+          {archived ? (pending ? "Checking dates…" : "Restore to " + statusLabels[destination])
+            : (pending ? "Archiving…" : "Archive Job")}
+        </Button>
+        {dialog}
+      </div>
 
-      <div className="border-t border-slate-200/80 pt-3 dark:border-slate-800">
-        <p className="text-sm font-medium text-red-800 dark:text-red-200">Permanently delete</p>
-        <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-400">
-          This permanently deletes the job and its related data.
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+        <p className="min-w-0 grow basis-80 text-sm text-muted-foreground">
+          Deleting removes the job, contacts, notes and analysis permanently.
         </p>
         <Button
           type="button"
-          variant="destructive"
-          size="sm"
-          className="mt-3"
+          ref={trigger}
+          variant="secondary"
+          className="text-destructive"
           onClick={() => setIsDeleteDialogOpen(true)}
         >
           Delete job
@@ -73,6 +78,8 @@ export function JobManagementActions({
       </div>
 
       <JobDeleteDialog
+        trigger={trigger}
+        updatedAt={updatedAt}
         company={company}
         jobId={jobId}
         open={isDeleteDialogOpen}

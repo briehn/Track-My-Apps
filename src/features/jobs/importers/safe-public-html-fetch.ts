@@ -157,18 +157,14 @@ function isPublicIpv6(address: string) {
     );
   }
 
+  // Restrict direct IPv6 connections to ordinary global unicast. Transition
+  // and translation addresses can route to a different family or scope.
+  if (!hasIpv6Prefix(value, "2000::", 3)) return false;
   const nonPublicRanges: Array<[string, number]> = [
-    ["::", 128],
-    ["::1", 128],
-    ["100::", 64],
-    ["2001:2::", 48],
-    ["2001:10::", 28],
+    ["2001::", 23],
     ["2001:db8::", 32],
+    ["2002::", 16],
     ["3fff::", 20],
-    ["5f00::", 16],
-    ["fc00::", 7],
-    ["fe80::", 10],
-    ["ff00::", 8],
   ];
 
   return !nonPublicRanges.some(([rangeStart, prefixLength]) =>
@@ -287,6 +283,8 @@ async function requestPublicResponse(
         headers: {
           Accept: accept,
         },
+        // A pooled socket would skip this hop's validated lookup.
+        agent: false,
         lookup: createPinnedLookup(addresses),
         method: "GET",
       },

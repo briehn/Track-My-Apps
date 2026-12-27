@@ -72,6 +72,16 @@ describe("buildJobsCsv", () => {
     expect(csv).toContain("'\u0000@cmd");
   });
 
+  it("protects full-width prefixes, format controls and alternative field separators", () => {
+    const csv = buildJobsCsv([
+      buildRow({ company: "＝東京", title: "\u200b＋編集", location: "－北", source: "＠紹介" }),
+      buildRow({ company: "Palm;Branch", title: "Care\tManager" }),
+    ]);
+    expect(csv).toContain("'＝東京,'\u200b＋編集,SAVED,'－北");
+    expect(csv).toContain("'＠紹介");
+    expect(csv).toContain('"Palm;Branch","Care\tManager"');
+  });
+
   it("keeps normal text and internally generated numeric values unchanged", () => {
     const csv = buildJobsCsv([buildRow({ company: "Acme, Inc.", title: "Senior Engineer" })]);
 

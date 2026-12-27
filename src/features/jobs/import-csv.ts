@@ -5,7 +5,9 @@ import {
   type JobImportColumn,
 } from "@/features/jobs/import-mapping";
 
+export class CsvInputError extends Error {}
 export type ParsedJobImportCsv = {
+  rowNumbers: number[];
   columns: JobImportColumn[];
   csvText: string;
   rows: Array<Record<string, string>>;
@@ -13,6 +15,19 @@ export type ParsedJobImportCsv = {
 
 function parseCsvRows(csvText: string) {
   const rows: string[][] = [];
+  let line = 1;
+  let start = 1;
+  const rowNumbers: number[] = [];
+  function finish() {
+    if (!rows.length || !isEmptyRow(currentRow)) {
+      if (rows.length > JOB_IMPORT_MAX_ROWS)
+        throw new CsvInputError("CSV imports are limited to 500 rows.");
+      rows.push(currentRow);
+      rowNumbers.push(start);
+    }
+    currentRow = [];
+    start = ++line;
+  }
   let currentField = "";
   let currentRow: string[] = [];
   let insideQuotes = false;
@@ -22,6 +37,7 @@ function parseCsvRows(csvText: string) {
     const nextCharacter = csvText[index + 1];
 
     if (insideQuotes) {
+      if (character === "\n" || (character === "\r" && nextCharacter !== "\n")) line++;
       if (character === '"' && nextCharacter === '"') {
         currentField += '"';
         index += 1;
@@ -43,6 +59,8 @@ function parseCsvRows(csvText: string) {
     }
 
     if (character === ",") {
+      if (currentRow.length >= 511)
+        throw new CsvInputError("Keep up to 512 columns. Remove unused columns and try again.");
       currentRow.push(currentField);
       currentField = "";
       continue;
@@ -50,7 +68,7 @@ function parseCsvRows(csvText: string) {
 
     if (character === "\r" && nextCharacter === "\n") {
       currentRow.push(currentField);
-      rows.push(currentRow);
+      finish();
       currentField = "";
       currentRow = [];
       index += 1;
@@ -59,7 +77,7 @@ function parseCsvRows(csvText: string) {
 
     if (character === "\n" || character === "\r") {
       currentRow.push(currentField);
-      rows.push(currentRow);
+      finish();
       currentField = "";
       currentRow = [];
       continue;
@@ -69,13 +87,13 @@ function parseCsvRows(csvText: string) {
   }
 
   currentRow.push(currentField);
-  rows.push(currentRow);
+  finish();
 
   if (insideQuotes) {
-    throw new Error("The CSV file contains an unclosed quoted field.");
+    throw new CsvInputError("The CSV file contains an unclosed quoted field.");
   }
 
-  return rows;
+  return { rows, rowNumbers };
 }
 
 function normalizeCsvText(csvText: string) {
@@ -92,79 +110,42 @@ function isEmptyRow(row: string[]) {
 
 export async function parseJobImportCsvFile(file: File): Promise<ParsedJobImportCsv> {
   if (file.size === 0) {
-    throw new Error("Choose a CSV file with at least one header row.");
+    throw new CsvInputError("Choose a CSV file with at least one header row.");
   }
 
   if (file.size > JOB_IMPORT_MAX_FILE_BYTES) {
-    throw new Error("CSV files must be 2 MB or smaller.");
+    throw new CsvInputError("CSV files must be 2 MB or smaller.");
   }
 
-  const csvText = normalizeCsvText(await file.text());
-  const parsedRows = parseCsvRows(csvText);
-  const nonEmptyRows = parsedRows.filter((row, index) => index === 0 || !isEmptyRow(row));
-
-  if (nonEmptyRows.length === 0) {
-    throw new Error("Choose a CSV file with at least one header row.");
-  }
-
-  const [headerRow, ...dataRows] = nonEmptyRows;
-
-  if (headerRow.every((value) => value.trim().length === 0)) {
-    throw new Error("The CSV header row cannot be empty.");
-  }
-
-  if (dataRows.length > JOB_IMPORT_MAX_ROWS) {
-    throw new Error(`CSV imports are limited to ${JOB_IMPORT_MAX_ROWS} rows.`);
-  }
-
-  const columns = buildJobImportColumns(headerRow);
-  const rows = dataRows.map((row) => {
-    const normalizedRow: Record<string, string> = {};
-
-    columns.forEach((column, index) => {
-      normalizedRow[column.key] = row[index] ?? "";
-    });
-
-    return normalizedRow;
-  });
-
-  return {
-    columns,
-    csvText,
-    rows,
-  };
+  return parseJobImportCsvText(await file.text());
 }
 
 export function parseJobImportCsvText(csvText: string): ParsedJobImportCsv {
   const normalizedCsvText = normalizeCsvText(csvText);
 
   if (getCsvTextByteLength(normalizedCsvText) > JOB_IMPORT_MAX_FILE_BYTES) {
-    throw new Error("CSV files must be 2 MB or smaller.");
+    throw new CsvInputError("CSV files must be 2 MB or smaller.");
   }
 
-  const parsedRows = parseCsvRows(normalizedCsvText);
-  const nonEmptyRows = parsedRows.filter((row, index) => index === 0 || !isEmptyRow(row));
-
-  if (nonEmptyRows.length === 0) {
-    throw new Error("Choose a CSV file with at least one header row.");
-  }
-
+  if (normalizedCsvText.includes("\0"))
+    throw new CsvInputError("Remove null characters and use a UTF-8 CSV.");
+  const { rows: nonEmptyRows, rowNumbers } = parseCsvRows(normalizedCsvText);
   const [headerRow, ...dataRows] = nonEmptyRows;
 
   if (headerRow.every((value) => value.trim().length === 0)) {
-    throw new Error("The CSV header row cannot be empty.");
+    throw new CsvInputError("The CSV header row cannot be empty.");
   }
 
   if (dataRows.length > JOB_IMPORT_MAX_ROWS) {
-    throw new Error(`CSV imports are limited to ${JOB_IMPORT_MAX_ROWS} rows.`);
+    throw new CsvInputError(`CSV imports are limited to ${JOB_IMPORT_MAX_ROWS} rows.`);
   }
 
   const columns = buildJobImportColumns(headerRow);
   const rows = dataRows.map((row) => {
     const normalizedRow: Record<string, string> = {};
 
-    columns.forEach((column, index) => {
-      normalizedRow[column.key] = row[index] ?? "";
+    row.forEach((value, index) => {
+      if (columns[index]) normalizedRow[columns[index].key] = value;
     });
 
     return normalizedRow;
@@ -172,6 +153,7 @@ export function parseJobImportCsvText(csvText: string): ParsedJobImportCsv {
 
   return {
     columns,
+    rowNumbers: rowNumbers.slice(1),
     csvText: normalizedCsvText,
     rows,
   };

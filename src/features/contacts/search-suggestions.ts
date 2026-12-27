@@ -21,32 +21,32 @@ export function getNetworkingSearchSuggestions(
   return [
     {
       contactType: "RECRUITER",
-      label: "Search recruiters",
-      query: `${companyTerm} recruiter ${title}`,
+      label: "Find recruiters",
+      query: `${companyTerm} recruiter ${titleTerm}`,
       explanation: "Recruiters may help route your application.",
     },
     {
       contactType: "HIRING_MANAGER",
-      label: "Search engineering managers",
-      query: `${companyTerm} engineering manager ${titleTerm}`,
+      label: "Find hiring managers",
+      query: `${companyTerm} hiring manager ${titleTerm}`,
       explanation: "A likely manager may understand the team's hiring needs.",
     },
     {
       contactType: "ENGINEER",
-      label: "Search engineers",
+      label: "Find team members",
       query: `${companyTerm} ${titleTerm} LinkedIn`,
-      explanation: "Engineers can provide team context or referrals.",
+      explanation: "Team members can explain the day-to-day work.",
     },
     {
       contactType: "CONNECTION",
-      label: "Search connections",
+      label: "Find connections",
       query: `site:linkedin.com/in ${companyTerm} ${titleTerm}`,
       explanation: "Look for alumni or existing connections with relevant context.",
     },
     {
       contactType: "LEADERSHIP",
-      label: "Search leaders",
-      query: `site:linkedin.com/in ${companyTerm} "Engineering Manager"`,
+      label: "Find leaders",
+      query: `site:linkedin.com/in ${companyTerm} director ${titleTerm}`,
       explanation: "For smaller companies, a leader may have direct role context.",
     },
   ];

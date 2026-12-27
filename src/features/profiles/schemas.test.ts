@@ -113,7 +113,7 @@ describe("profile extraction helpers", () => {
 });
 
 describe("profileFormSchema", () => {
-  it("accepts valid input and normalizes optional blanks to undefined", () => {
+  it("accepts valid input and normalizes present blanks to null", () => {
     const result = profileFormSchema.parse({
       targetTitleOption: "Frontend Engineer",
       targetTitleOther: "   ",
@@ -130,16 +130,39 @@ describe("profileFormSchema", () => {
 
     expect(result).toMatchObject({
       targetTitle: "Frontend Engineer",
-      locationPreference: undefined,
+      locationPreference: null,
       workPreferences: ["REMOTE", "HYBRID"],
       yearsOfExperience: "THREE_TO_FIVE",
       skills: ["React", "TypeScript", "Accessibility"],
-      experienceSummary: undefined,
+      experienceSummary: null,
       resumeText: "Built internal tools at scale.",
-      portfolioUrl: undefined,
+      portfolioUrl: null,
       githubUrl: "https://github.com/example",
       linkedinUrl: "https://www.linkedin.com/in/example",
     });
+  });
+
+  it("omits every absent key including groups and accepts a skills-only patch", () => {
+    expect(profileFormSchema.parse({ skills: "SQL, Python" })).toStrictEqual({
+      skills: ["SQL", "Python"],
+    });
+    expect(profileFormSchema.parse({})).toStrictEqual({});
+  });
+
+  it("persists explicit clears while keeping invalid values out", () => {
+    expect(profileFormSchema.parse({
+      targetTitleOption: "", yearsOfExperience: "", workPreferences: [],
+      skills: " ", locationPreference: "", experienceSummary: "", resumeText: " ",
+      portfolioUrl: "", githubUrl: "", linkedinUrl: "",
+    })).toStrictEqual({
+      targetTitle: null, yearsOfExperience: null, workPreferences: [],
+      skills: [], locationPreference: null, experienceSummary: null, resumeText: null,
+      portfolioUrl: null, githubUrl: null, linkedinUrl: null,
+    });
+    for (const field of ["targetTitleOption", "yearsOfExperience", "workPreferences", "skills",
+      "locationPreference", "experienceSummary", "resumeText", "portfolioUrl", "githubUrl", "linkedinUrl"]) {
+      expect(profileFormSchema.safeParse({ [field]: 1 }).success).toBe(false);
+    }
   });
 
   it("requires a custom title when Other is selected", () => {

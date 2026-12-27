@@ -1,3 +1,4 @@
+import { newest, soonest } from "@/lib/calendar";
 import { requireUser } from "@/features/auth/require-user";
 import type { JobListFilters } from "@/features/jobs/list-params";
 import { prisma } from "@/server/db/prisma";
@@ -10,7 +11,7 @@ function getJobStatusWhere(
 ) {
   const statusWhereCondition =
     statusFilter === "archived"
-      ? "ARCHIVED"
+      ? "ARCHIVED" as const
       : {
           not: "ARCHIVED" as const,
         };
@@ -32,22 +33,37 @@ function getJobStatusWhere(
   return effectiveStatusFilter ?? statusWhereCondition;
 }
 
-function getJobListOrderBy(sort?: Omit<JobListFilters, "view">["sort"]) {
-  if (sort === "deadlineSoonest") {
-    return [
-      { deadline: { sort: "asc" as const, nulls: "last" as const } },
-      { createdAt: "desc" as const },
-    ];
-  }
+function jobOrder(sort?: JobListFilters["sort"]) {
+  if (sort === "deadlineSoonest") return soonest("deadline");
+  if (sort === "followUpSoonest") return soonest("followUpAt");
+  return newest;
+}
 
-  if (sort === "followUpSoonest") {
-    return [
-      { followUpAt: { sort: "asc" as const, nulls: "last" as const } },
-      { createdAt: "desc" as const },
-    ];
-  }
+export async function countJobsInScope(scope: JobListStatusFilter) {
+  const user = await requireUser();
+  return prisma.job.count({
+    where: { userId: user.id, status: getJobStatusWhere(scope) },
+  });
+}
 
-  return [{ createdAt: "desc" as const }];
+function jobsWhere(
+  userId: string,
+  statusFilter: JobListStatusFilter,
+  filters?: Omit<JobListFilters, "view">,
+) {
+  const q = filters?.q.trim();
+  return {
+    userId,
+    status: getJobStatusWhere(statusFilter, filters),
+    ...(filters?.remoteTypes.length ? { remoteType: { in: filters.remoteTypes } } : {}),
+    ...(filters?.employmentTypes.length ? { employmentType: { in: filters.employmentTypes } } : {}),
+    ...(q ? {
+      OR: [
+        { company: { contains: q, mode: "insensitive" as const } },
+        { title: { contains: q, mode: "insensitive" as const } },
+      ],
+    } : {}),
+  };
 }
 
 export async function getJobsForCurrentUser(
@@ -55,46 +71,8 @@ export async function getJobsForCurrentUser(
   filters?: Omit<JobListFilters, "view">,
 ) {
   const user = await requireUser();
-  const normalizedSearchText = filters?.q?.trim() ?? "";
-
-  return prisma.job.findMany({
-    where: {
-      userId: user.id,
-      status: getJobStatusWhere(statusFilter, filters),
-      ...(filters?.remoteTypes && filters.remoteTypes.length > 0
-        ? {
-            remoteType: {
-              in: filters.remoteTypes,
-            },
-          }
-        : {}),
-      ...(filters?.employmentTypes && filters.employmentTypes.length > 0
-        ? {
-            employmentType: {
-              in: filters.employmentTypes,
-            },
-          }
-        : {}),
-      ...(normalizedSearchText
-        ? {
-            OR: [
-              {
-                company: {
-                  contains: normalizedSearchText,
-                  mode: "insensitive" as const,
-                },
-              },
-              {
-                title: {
-                  contains: normalizedSearchText,
-                  mode: "insensitive" as const,
-                },
-              },
-            ],
-          }
-        : {}),
-    },
-    orderBy: getJobListOrderBy(filters?.sort),
+  const jobs = await prisma.job.findMany({
+    where: jobsWhere(user.id, statusFilter, filters),
     select: {
       id: true,
       company: true,
@@ -104,11 +82,14 @@ export async function getJobsForCurrentUser(
       employmentType: true,
       url: true,
       status: true,
+      previousStatus: true,
       deadline: true,
       followUpAt: true,
       createdAt: true,
+      updatedAt: true,
     },
   });
+  return jobs.sort(jobOrder(filters?.sort));
 }
 
 export async function getJobsExportForCurrentUser(
@@ -116,47 +97,10 @@ export async function getJobsExportForCurrentUser(
   filters?: Omit<JobListFilters, "view">,
 ) {
   const user = await requireUser();
-  const normalizedSearchText = filters?.q?.trim() ?? "";
-
-  return prisma.job.findMany({
-    where: {
-      userId: user.id,
-      status: getJobStatusWhere(statusFilter, filters),
-      ...(filters?.remoteTypes && filters.remoteTypes.length > 0
-        ? {
-            remoteType: {
-              in: filters.remoteTypes,
-            },
-          }
-        : {}),
-      ...(filters?.employmentTypes && filters.employmentTypes.length > 0
-        ? {
-            employmentType: {
-              in: filters.employmentTypes,
-            },
-          }
-        : {}),
-      ...(normalizedSearchText
-        ? {
-            OR: [
-              {
-                company: {
-                  contains: normalizedSearchText,
-                  mode: "insensitive" as const,
-                },
-              },
-              {
-                title: {
-                  contains: normalizedSearchText,
-                  mode: "insensitive" as const,
-                },
-              },
-            ],
-          }
-        : {}),
-    },
-    orderBy: getJobListOrderBy(filters?.sort),
+  const jobs = await prisma.job.findMany({
+    where: jobsWhere(user.id, statusFilter, filters),
     select: {
+      id: true,
       company: true,
       title: true,
       status: true,
@@ -179,11 +123,12 @@ export async function getJobsExportForCurrentUser(
       },
       _count: {
         select: {
-          notes: true,
+          notes: { where: { userId: user.id, job: { userId: user.id } } },
         },
       },
     },
   });
+  return jobs.sort(jobOrder(filters?.sort));
 }
 
 export async function getJobForCurrentUser(jobId: string) {
@@ -208,6 +153,7 @@ export async function getJobForCurrentUser(jobId: string) {
       salaryCurrency: true,
       description: true,
       status: true,
+      previousStatus: true,
       deadline: true,
       appliedAt: true,
       followUpAt: true,
@@ -215,6 +161,8 @@ export async function getJobForCurrentUser(jobId: string) {
       updatedAt: true,
       analysis: {
         select: {
+          id: true,
+          sourceDescriptionHash: true,
           summary: true,
           requiredSkills: true,
           preferredSkills: true,

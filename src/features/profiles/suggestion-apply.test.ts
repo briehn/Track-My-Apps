@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
+import { profileValues } from "./draft";
 import { mergeProfileExtractionSuggestionsIntoFormValues } from "@/features/profiles/suggestion-apply";
 
 describe("mergeProfileExtractionSuggestionsIntoFormValues", () => {
   it("applies ZERO_TO_ONE even when current years value is higher", () => {
     const result = mergeProfileExtractionSuggestionsIntoFormValues(
       {
+        ...profileValues(null),
         targetTitleOption: "Software Engineer",
         yearsOfExperience: "TEN_PLUS",
       },
@@ -26,7 +28,7 @@ describe("mergeProfileExtractionSuggestionsIntoFormValues", () => {
 
   it("maps known title variants to predefined options", () => {
     const result = mergeProfileExtractionSuggestionsIntoFormValues(
-      {},
+      profileValues(null),
       {
         targetTitle: "Full Stack Developer",
         yearsOfExperience: null,

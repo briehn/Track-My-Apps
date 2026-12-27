@@ -31,6 +31,10 @@ export const statusLabels: Record<JobStatus, string> = {
   ARCHIVED: "Archived",
 };
 
+export function restoreDestination(previous: ApplicationStatus | null) {
+  return previous && previous !== "ARCHIVED" ? previous : "SAVED";
+}
+
 export const applicationStatusOptions = APPLICATION_STATUSES.map((value) => ({
   value,
   label: statusLabels[value],

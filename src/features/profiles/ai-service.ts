@@ -7,6 +7,7 @@ import {
   InternalServerError,
   RateLimitError,
 } from "openai";
+import { ZodError } from "zod";
 import { zodTextFormat } from "openai/helpers/zod";
 
 import { createOpenAiClient } from "@/features/ai-usage/openai-client";
@@ -97,10 +98,6 @@ function logProviderFailure(
   console.error("Profile extraction OpenAI request failed", {
     category,
     status: details.status,
-    code: details.code,
-    name: details.name,
-    message: details.message,
-    requestId: details.requestId,
   });
 }
 
@@ -121,6 +118,7 @@ export async function extractProfileSuggestionsFromResumeText(
 
   try {
     const response = await openai.responses.parse({
+      store: false,
       model,
       max_output_tokens: 1200,
       input: [
@@ -131,7 +129,7 @@ export async function extractProfileSuggestionsFromResumeText(
               type: "input_text",
               text: [
                 "You extract structured profile suggestions from a pasted resume.",
-                "This is for a general job seeker profile, not just software roles.",
+                "Use the language of the person's occupation, whatever their industry.",
                 "Use only information directly stated or clearly implied by the resume text.",
                 "Do not invent titles, links, industries, certifications, work preferences, or seniority.",
                 "targetTitle should be the clearest current or target professional title from the resume.",
@@ -139,7 +137,7 @@ export async function extractProfileSuggestionsFromResumeText(
                 "If the resume explicitly indicates no professional experience, entry-level, recent graduate, internship-only, bootcamp graduate, or less than one year, set yearsOfExperience to ZERO_TO_ONE.",
                 "If years are explicit, map to: ZERO_TO_ONE for 0-1, ONE_TO_TWO for 1-2, THREE_TO_FIVE for 3-5, SIX_TO_NINE for 6-9, TEN_PLUS for 10+.",
                 "If the resume gives no clear years signal, set yearsOfExperience to null.",
-                "skills should include concrete tools, domains, functions, platforms, or role skills, not generic soft skills.",
+                "skills should include concrete role skills, practices, tools and subject expertise. Include technical skills only when supported by the resume.",
                 "experienceSummary should be factual, concise, and under 450 characters.",
                 "portfolioUrl, githubUrl, and linkedinUrl should only be included if explicitly present.",
                 "workPreferences should be an empty array unless remote, hybrid, or onsite preference is clearly stated or strongly indicated.",
@@ -171,7 +169,7 @@ export async function extractProfileSuggestionsFromResumeText(
       },
     });
 
-    if (!response.output_parsed) {
+    if (response.status !== "completed" || !response.output_parsed) {
       throw new ProfileExtractionServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI did not return parsed profile extraction output.",
@@ -194,7 +192,7 @@ export async function extractProfileSuggestionsFromResumeText(
       throw error;
     }
 
-    if (error instanceof UnsafeModelOutputError) {
+    if (error instanceof UnsafeModelOutputError || error instanceof ZodError || error instanceof SyntaxError) {
       throw new ProfileExtractionServiceError(
         "MALFORMED_OUTPUT",
         "OpenAI returned unsafe profile extraction output.",

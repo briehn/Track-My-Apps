@@ -30,6 +30,7 @@ export const authOptions = {
   },
   pages: {
     signIn: "/sign-in",
+    error: "/sign-in",
   },
   logger: {
     error(error) {

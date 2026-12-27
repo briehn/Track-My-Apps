@@ -1,3 +1,4 @@
+import { midnight } from "@/lib/calendar";
 import ExcelJS from "exceljs";
 
 import { sanitizeSpreadsheetCellText } from "@/features/jobs/spreadsheet-cell";
@@ -72,8 +73,8 @@ export function buildJobsXlsxRow(row: JobXlsxExportRow) {
     sanitizeSpreadsheetCellText(row.url),
     sanitizeSpreadsheetCellText(row.source),
     formatSalaryRange(row.salaryMin, row.salaryMax, row.salaryCurrency),
-    row.deadline,
-    row.followUpDate,
+    row.deadline && midnight(row.deadline),
+    row.followUpDate && midnight(row.followUpDate),
     row.createdAt,
     row.updatedAt,
     row.notesCount,

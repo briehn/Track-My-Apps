@@ -1,3 +1,7 @@
+import { companyTitleKey, normalizeJobUrl } from "./importers/duplicate-detection";
+import { containsLetter, createJobSchema } from "./schemas";
+import type { JobFormValues, JobFormFieldErrors } from "./job-form-state";
+import { parseImportDay } from "@/lib/calendar";
 import {
   JOB_IMPORT_FIELDS,
   type JobImportColumn,
@@ -6,20 +10,20 @@ import {
 } from "@/features/jobs/import-mapping";
 import { safeExternalUrlSchema } from "@/lib/url";
 
-const containsLetter = /[A-Za-z]/;
-
-const IMPORT_STATUS_MAP: Record<string, "SAVED" | "APPLIED" | "INTERVIEWING" | "OFFER" | "REJECTED" | "ARCHIVED"> =
-  {
-    saved: "SAVED",
-    applied: "APPLIED",
-    interviewing: "INTERVIEWING",
-    interview: "INTERVIEWING",
-    offer: "OFFER",
-    offered: "OFFER",
-    rejected: "REJECTED",
-    rejection: "REJECTED",
-    archived: "ARCHIVED",
-  };
+const IMPORT_STATUS_MAP: Record<
+  string,
+  "SAVED" | "APPLIED" | "INTERVIEWING" | "OFFER" | "REJECTED" | "ARCHIVED"
+> = {
+  saved: "SAVED",
+  applied: "APPLIED",
+  interviewing: "INTERVIEWING",
+  interview: "INTERVIEWING",
+  offer: "OFFER",
+  offered: "OFFER",
+  rejected: "REJECTED",
+  rejection: "REJECTED",
+  archived: "ARCHIVED",
+};
 
 const IMPORT_REMOTE_TYPE_MAP: Record<string, "ONSITE" | "HYBRID" | "REMOTE"> = {
   onsite: "ONSITE",
@@ -44,27 +48,33 @@ const IMPORT_EMPLOYMENT_TYPE_MAP: Record<
   temp: "TEMPORARY",
 };
 
-export type JobImportPreviewRow = {
-  duplicateReason: string | null;
-  errors: string[];
-  fieldValues: Partial<Record<JobImportField, string>>;
-  outcome: "valid" | "invalid" | "duplicate";
+export type Candidate = {
+  id?: string;
+  rowNumber?: number;
+  company: string;
+  title: string;
+  url?: string | null;
+  location?: string | null;
+  status?: string;
+  deadline?: Date | null;
+  followUpAt?: Date | null;
+};
+export type ProposedRow = {
   rowNumber: number;
+  selected: boolean;
+  fieldValues?: Partial<Record<JobImportField, string>>;
+  job?: ImportableJobRecord;
+  errors: string[];
+  fieldErrors?: JobFormFieldErrors;
 };
-
-export type JobImportPreviewResult = {
-  invalidRowCount: number;
-  likelyDuplicateCount: number;
-  rows: JobImportPreviewRow[];
-  validRowCount: number;
+export type JobImportPreviewRow = ProposedRow & {
+  matches: Candidate[];
+  matchType: "url" | "labels" | null;
+  separate: boolean;
+  duplicateReason: string | null;
+  outcome: "excluded" | "invalid" | "duplicate" | "valid";
 };
-
-export type ExistingJobDuplicateSignals = {
-  existingNormalizedCompanyTitlePairs: Set<string>;
-  existingNormalizedUrls: Set<string>;
-  importNormalizedCompanyTitlePairs: Set<string>;
-  importNormalizedUrls: Set<string>;
-};
+export type JobImportPreviewResult = ReturnType<typeof classifyRows>;
 
 export type ImportableJobRecord = {
   company: string;
@@ -74,6 +84,7 @@ export type ImportableJobRecord = {
   followUpAt?: Date;
   location?: string;
   remoteType?: "ONSITE" | "HYBRID" | "REMOTE";
+  salaryCurrency?: string;
   salaryMax?: number;
   salaryMin?: number;
   source?: string;
@@ -82,9 +93,13 @@ export type ImportableJobRecord = {
   url?: string;
 };
 
+function lookup<T>(map: Record<string, T>, value: string) {
+  const key = normalizeLabel(value);
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
 function normalizeLabel(value: string) {
   return value
-    .toLocaleLowerCase()
+    .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .replace(/\s+/g, " ");
@@ -94,14 +109,6 @@ function normalizeCell(value: string | undefined) {
   return (value ?? "").trim();
 }
 
-function normalizeDuplicateCompanyTitle(company: string, title: string) {
-  return `${normalizeLabel(company)}::${normalizeLabel(title)}`;
-}
-
-function normalizeDuplicateUrl(url: string) {
-  return url.trim().toLocaleLowerCase();
-}
-
 function parseImportInteger(value: string) {
   const normalizedValue = value.replace(/,/g, "").trim();
 
@@ -109,66 +116,10 @@ function parseImportInteger(value: string) {
     return null;
   }
 
-  return Number(normalizedValue);
+  return Number(normalizedValue) <= 2147483647 ? Number(normalizedValue) : null;
 }
 
-function parseImportDate(value: string) {
-  const trimmedValue = value.trim();
-
-  if (!trimmedValue) {
-    return null;
-  }
-
-  const isoDateMatch = /^(\d{4})[-/](\d{2})[-/](\d{2})$/.exec(trimmedValue);
-
-  if (isoDateMatch) {
-    const [, year, month, day] = isoDateMatch;
-    const normalizedDate = new Date(`${year}-${month}-${day}T00:00:00.000Z`);
-
-    if (
-      normalizedDate.getUTCFullYear() === Number(year) &&
-      normalizedDate.getUTCMonth() + 1 === Number(month) &&
-      normalizedDate.getUTCDate() === Number(day)
-    ) {
-      return normalizedDate;
-    }
-
-    return undefined;
-  }
-
-  const monthFirstDateMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmedValue);
-
-  if (monthFirstDateMatch) {
-    const [, month, day, year] = monthFirstDateMatch;
-    const normalizedMonth = month.padStart(2, "0");
-    const normalizedDay = day.padStart(2, "0");
-    const normalizedDate = new Date(
-      `${year}-${normalizedMonth}-${normalizedDay}T00:00:00.000Z`,
-    );
-
-    if (
-      normalizedDate.getUTCFullYear() === Number(year) &&
-      normalizedDate.getUTCMonth() + 1 === Number(normalizedMonth) &&
-      normalizedDate.getUTCDate() === Number(normalizedDay)
-    ) {
-      return normalizedDate;
-    }
-
-    return undefined;
-  }
-
-  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmedValue)) {
-    const normalizedDate = new Date(trimmedValue);
-    return Number.isNaN(normalizedDate.getTime()) ? undefined : normalizedDate;
-  }
-
-  return undefined;
-}
-
-function normalizeMappedFieldValues(
-  row: Record<string, string>,
-  mapping: JobImportColumnMapping,
-) {
+function normalizeMappedFieldValues(row: Record<string, string>, mapping: JobImportColumnMapping) {
   const fieldValues: Partial<Record<JobImportField, string>> = {};
 
   for (const { field } of JOB_IMPORT_FIELDS) {
@@ -214,73 +165,93 @@ function validateHumanReadableRequiredString(value: string, fieldLabel: string, 
   }
 }
 
-function buildDuplicateSignals(
-  existingJobs: Array<{ company: string; title: string; url: string | null }>,
-): ExistingJobDuplicateSignals {
+// Index the owned snapshot once. Only selected, eligible predecessors can
+// suppress a later row. Keep both kinds of evidence, with exact URLs first.
+// Choices are provisional. Only job-persistence may authorize them after
+// checking each signature against the resulting evidence in input order.
+export function classifyRows(
+  rows: ProposedRow[],
+  existing: Candidate[],
+  choices: Record<string, string> = {},
+) {
+  const pairs = new Map<string, Candidate[]>(),
+    urls = new Map<string, Candidate[]>();
+  function add(map: Map<string, Candidate[]>, key: string | undefined, value: Candidate) {
+    if (!key) return;
+    const list = map.get(key) ?? [];
+    list.push(value);
+    map.set(key, list);
+  }
+  function register(value: Candidate) {
+    add(urls, normalizeJobUrl(value.url), value);
+    add(pairs, companyTitleKey(value), value);
+  }
+  existing.forEach(register);
+  const result = rows.map((row): JobImportPreviewRow => {
+    const job = row.job;
+    const exact = job ? (urls.get(normalizeJobUrl(job.url) ?? "") ?? []) : [];
+    const related = job ? (pairs.get(companyTitleKey(job) ?? "") ?? []) : [];
+    const matches = Array.from(new Set([...exact, ...related]));
+    const matchType = exact.length ? "url" : related.length ? "labels" : null;
+    const separate = row.selected && matchType === "labels" && !!choices[row.rowNumber];
+    const outcome = !job
+      ? "invalid"
+      : !row.selected
+        ? "excluded"
+        : matches.length && !separate
+          ? "duplicate"
+          : "valid";
+    if (job && outcome === "valid") {
+      const { company, title, url, location, status, deadline, followUpAt } = job;
+      register({
+        rowNumber: row.rowNumber,
+        company,
+        title,
+        url,
+        location,
+        status,
+        deadline,
+        followUpAt,
+      });
+    }
+    const duplicateReason = matches.length
+      ? "Matches " +
+        (matches[0].id ? "an existing job" : "another import row") +
+        " by " +
+        (exact.length ? "URL." : "company and title.")
+      : null;
+    return { ...row, outcome, matches, matchType, separate, duplicateReason };
+  });
   return {
-    existingNormalizedCompanyTitlePairs: new Set(
-      existingJobs.map((job) => normalizeDuplicateCompanyTitle(job.company, job.title)),
-    ),
-    existingNormalizedUrls: new Set(
-      existingJobs
-        .map((job) => job.url)
-        .filter((url): url is string => Boolean(url))
-        .map((url) => normalizeDuplicateUrl(url)),
-    ),
-    importNormalizedCompanyTitlePairs: new Set<string>(),
-    importNormalizedUrls: new Set<string>(),
+    rows: result,
+    validRowCount: result.filter((r) => r.outcome === "valid").length,
+    invalidRowCount: result.filter((r) => r.outcome === "invalid").length,
+    likelyDuplicateCount: result.filter((r) => r.outcome === "duplicate").length,
   };
 }
 
-function detectDuplicateReason(
-  jobRecord: ImportableJobRecord,
-  duplicateSignals: ExistingJobDuplicateSignals,
-) {
-  if (jobRecord.url) {
-    const normalizedUrl = normalizeDuplicateUrl(jobRecord.url);
-
-    if (duplicateSignals.importNormalizedUrls.has(normalizedUrl)) {
-      return "Matches another import row by URL.";
-    }
-
-    if (duplicateSignals.existingNormalizedUrls.has(normalizedUrl)) {
-      return "Matches an existing job by URL.";
-    }
-  }
-
-  const normalizedCompanyTitle = normalizeDuplicateCompanyTitle(
-    jobRecord.company,
-    jobRecord.title,
-  );
-
-  if (duplicateSignals.importNormalizedCompanyTitlePairs.has(normalizedCompanyTitle)) {
-    return "Matches another import row by company and title.";
-  }
-
-  if (duplicateSignals.existingNormalizedCompanyTitlePairs.has(normalizedCompanyTitle)) {
-    return "Matches an existing job by company and title.";
-  }
-
-  return null;
+export function urlProposal(
+  rowNumber: number,
+  draft: JobFormValues,
+  selected: boolean,
+): ProposedRow {
+  const parsed = createJobSchema.safeParse(draft);
+  return parsed.success
+    ? { rowNumber, selected, job: { ...parsed.data, status: "SAVED" }, errors: [] }
+    : {
+        rowNumber,
+        selected,
+        errors: parsed.error.issues.map((i) => i.message),
+        fieldErrors: parsed.error.flatten().fieldErrors,
+      };
 }
 
-function registerDuplicateSignals(
-  jobRecord: ImportableJobRecord,
-  duplicateSignals: ExistingJobDuplicateSignals,
-) {
-  const normalizedCompanyTitle = normalizeDuplicateCompanyTitle(
-    jobRecord.company,
-    jobRecord.title,
-  );
-  duplicateSignals.importNormalizedCompanyTitlePairs.add(normalizedCompanyTitle);
-
-  if (jobRecord.url) {
-    duplicateSignals.importNormalizedUrls.add(normalizeDuplicateUrl(jobRecord.url));
-  }
-}
-
+export type Corrections = Record<string, Partial<Record<JobImportField, string>>>;
 export function validateJobImportPreview(options: {
-  existingJobs: Array<{ company: string; title: string; url: string | null }>;
+  existingJobs: Candidate[];
+  excluded?: number[];
+  corrections?: Corrections;
+  rowNumbers?: number[];
   mapping: JobImportColumnMapping;
   rows: Array<Record<string, string>>;
   columns: JobImportColumn[];
@@ -295,16 +266,15 @@ export function validateJobImportPreview(options: {
     };
   }
 
-  const duplicateSignals = buildDuplicateSignals(options.existingJobs);
-  const previewRows: JobImportPreviewRow[] = [];
-  const importableJobs: ImportableJobRecord[] = [];
-  let validRowCount = 0;
-  let invalidRowCount = 0;
-  let likelyDuplicateCount = 0;
-
+  const proposed: ProposedRow[] = [];
   options.rows.forEach((row, index) => {
-    const rowNumber = index + 2;
+    const rowNumber = options.rowNumbers?.[index] ?? index + 2;
+    const selected = !options.excluded?.includes(rowNumber);
     const fieldValues = normalizeMappedFieldValues(row, options.mapping);
+    for (const { field } of JOB_IMPORT_FIELDS) {
+      const correction = options.corrections?.[rowNumber]?.[field];
+      if (correction !== undefined) fieldValues[field] = correction.trim();
+    }
     const errors: string[] = [];
 
     const company = fieldValues.company ?? "";
@@ -314,10 +284,12 @@ export function validateJobImportPreview(options: {
 
     let status: ImportableJobRecord["status"] = "SAVED";
     if (fieldValues.status) {
-      const normalizedStatus = IMPORT_STATUS_MAP[normalizeLabel(fieldValues.status)];
+      const normalizedStatus = lookup(IMPORT_STATUS_MAP, fieldValues.status);
 
       if (!normalizedStatus) {
-        errors.push("Status must be one of Saved, Applied, Interviewing, Offer, Rejected, or Archived.");
+        errors.push(
+          "Status must be one of Saved, Applied, Interviewing, Offer, Rejected, or Archived.",
+        );
       } else {
         status = normalizedStatus;
       }
@@ -325,7 +297,7 @@ export function validateJobImportPreview(options: {
 
     let remoteType: ImportableJobRecord["remoteType"] | undefined;
     if (fieldValues.remoteType) {
-      const normalizedRemoteType = IMPORT_REMOTE_TYPE_MAP[normalizeLabel(fieldValues.remoteType)];
+      const normalizedRemoteType = lookup(IMPORT_REMOTE_TYPE_MAP, fieldValues.remoteType);
 
       if (!normalizedRemoteType) {
         errors.push("Work mode must be Onsite, Hybrid, or Remote.");
@@ -336,8 +308,10 @@ export function validateJobImportPreview(options: {
 
     let employmentType: ImportableJobRecord["employmentType"] | undefined;
     if (fieldValues.employmentType) {
-      const normalizedEmploymentType =
-        IMPORT_EMPLOYMENT_TYPE_MAP[normalizeLabel(fieldValues.employmentType)];
+      const normalizedEmploymentType = lookup(
+        IMPORT_EMPLOYMENT_TYPE_MAP,
+        fieldValues.employmentType,
+      );
 
       if (!normalizedEmploymentType) {
         errors.push(
@@ -381,45 +355,34 @@ export function validateJobImportPreview(options: {
       }
     }
 
-    if (
-      salaryMin !== undefined &&
-      salaryMax !== undefined &&
-      salaryMin > salaryMax
-    ) {
+    if (salaryMin !== undefined && salaryMax !== undefined && salaryMin > salaryMax) {
       errors.push("Salary min must be less than or equal to salary max.");
     }
 
     let deadline: Date | undefined;
     if (fieldValues.deadline) {
-      const normalizedDeadline = parseImportDate(fieldValues.deadline);
+      const normalizedDeadline = parseImportDay(fieldValues.deadline);
 
-      if (normalizedDeadline === undefined) {
+      if (!normalizedDeadline) {
         errors.push("Application deadline must use a supported date format.");
-      } else if (normalizedDeadline !== null) {
+      } else {
         deadline = normalizedDeadline;
       }
     }
 
     let followUpAt: Date | undefined;
     if (fieldValues.followUpDate) {
-      const normalizedFollowUpDate = parseImportDate(fieldValues.followUpDate);
+      const normalizedFollowUpDate = parseImportDay(fieldValues.followUpDate);
 
-      if (normalizedFollowUpDate === undefined) {
+      if (!normalizedFollowUpDate) {
         errors.push("Follow-up date must use a supported date format.");
-      } else if (normalizedFollowUpDate !== null) {
+      } else {
         followUpAt = normalizedFollowUpDate;
       }
     }
 
     if (errors.length > 0) {
-      invalidRowCount += 1;
-      previewRows.push({
-        duplicateReason: null,
-        errors,
-        fieldValues,
-        outcome: "invalid",
-        rowNumber,
-      });
+      proposed.push({ errors, fieldValues, rowNumber, selected });
       return;
     }
 
@@ -439,40 +402,14 @@ export function validateJobImportPreview(options: {
       ...(fieldValues.description ? { description: fieldValues.description } : {}),
     };
 
-    const duplicateReason = detectDuplicateReason(importableJob, duplicateSignals);
-
-    if (duplicateReason) {
-      likelyDuplicateCount += 1;
-      previewRows.push({
-        duplicateReason,
-        errors: [],
-        fieldValues,
-        outcome: "duplicate",
-        rowNumber,
-      });
-      return;
-    }
-
-    validRowCount += 1;
-    registerDuplicateSignals(importableJob, duplicateSignals);
-    importableJobs.push(importableJob);
-    previewRows.push({
-      duplicateReason: null,
-      errors: [],
-      fieldValues,
-      outcome: "valid",
-      rowNumber,
-    });
+    proposed.push({ errors, fieldValues, job: importableJob, rowNumber, selected });
   });
-
+  const preview = classifyRows(proposed, options.existingJobs);
   return {
     formErrors: [] as string[],
-    importableJobs,
-    preview: {
-      invalidRowCount,
-      likelyDuplicateCount,
-      rows: previewRows,
-      validRowCount,
-    },
+    preview,
+    importableJobs: preview.rows.flatMap((row) =>
+      row.job && row.outcome === "valid" ? [row.job] : [],
+    ),
   };
 }

@@ -1,141 +1,89 @@
-# Architecture
+# Architecture and development
 
-This project should use a modern Next.js App Router architecture with clear server-side boundaries for authentication, validation, and database access.
+Track My Apps uses the Next.js App Router. Server Components compose private views from account-scoped queries. Client Components handle interaction, including filter drafts, dialogs and import previews. Related queries, actions, validation and UI live together in [feature folders](../src/features/).
 
-## App Router Rationale
+## Local development
 
-Use App Router for this project.
+Use Node 22.13 or later in the 22.x line, npm and a dedicated PostgreSQL database. See [package scripts](../package.json) and the [lockfile](../package-lock.json).
 
-Reasons:
+1. If you have no local configuration, copy [the example](../.env.example) to `.env` without replacing existing secrets. Use local credentials. Set `DATABASE_URL` for the [runtime adapter](../src/server/db/prisma.ts) and `DIRECT_URL` for the [Prisma CLI](../prisma.config.ts). Both should target the same development database. Configure these **before** installation because `postinstall` generates Prisma Client.
+2. Set a fresh `NEXTAUTH_SECRET`, matching local `AUTH_URL` and `NEXTAUTH_URL` origins, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Register the Google redirect URI `http://localhost:3000/api/auth/callback/google` for the example origin. Use a separate development OAuth client.
+3. Remove unused service placeholders. AI actions need `OPENAI_API_KEY` and an `OPENAI_MODEL` that supports structured responses. Live calls can incur charges. For shared throttling, set both `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. With no store or on store errors the limiters fall back to process memory.
+4. Run `npm ci` with development dependencies for generation and CSS compilation. For a new, empty development database, verify the direct connection target before applying the checked-in migrations with `npx prisma migrate deploy`. Start with `npm run dev` and open `http://localhost:3000`. Use `npm run prisma:generate` after schema changes. The separate `npm run prisma:migrate` script runs `migrate dev` for schema development and can change the database.
 
-- It is the current idiomatic direction for modern Next.js applications.
-- Server Components fit dashboards, job lists, and job detail pages well because those screens can fetch user-owned data on the server.
-- Server Actions are a good fit for form mutations such as creating jobs, updating status, adding notes, and deleting notes.
-- Route groups like `(auth)` and `(dashboard)` cleanly separate public auth screens from authenticated app screens.
-- It demonstrates current Next.js architecture in a way that is defensible for a portfolio project.
+### Checks and release considerations
 
-Pages Router is only worth considering for legacy compatibility or when following an existing codebase that already standardizes on it. This project has no such constraint.
+- [Vitest](../vitest.config.ts) runs `src/**/*.test.ts` in Node. For a focused check use `npm test -- src/features/jobs/list-params.test.ts`. Use `npm run test:watch` when iterating. Broader checks are `npm test`, `npm run lint` and `npm run build`. The build checks Next.js boundaries that the test alias for `server-only` bypasses. The [root layout](../src/app/layout.tsx) serves local variable fonts. See the [DM Sans](../public/folio/dm-sans-OFL.txt), [Newsreader](../public/folio/newsreader-OFL.txt) and [Lucide](../public/folio/lucide-license.txt) notices.
+- The [quota](../src/features/ai-usage/quota.integration.test.ts), [analysis provenance](../src/features/job-analysis/provenance.integration.test.ts), [form](../src/features/jobs/forms.integration.test.ts), [date and stage review](../src/features/jobs/date-review.integration.test.ts) and [import](../src/features/jobs/import-review.integration.test.ts) suites create and delete synthetic users and jobs. Keep `RUN_DATABASE_INTEGRATION_TESTS` unset normally. Before enabling it in an isolated process, verify that `DATABASE_URL` and `DIRECT_URL` are identical and point to the same disposable migrated PostgreSQL database. Set a synthetic `NEXTAUTH_SECRET` and run `npm test -- integration.test.ts` there.
+- Build from a reviewed source export. Exclude private files, local configuration, logs and build caches. The bundler and dependency traces are rooted at the app directory. Never serve the build directory directly. Before a release, check migration status against the intended target, the callback origin, shared rate limits and [security headers](../next.config.ts). Installation and build do not apply migrations. `npm start` serves a completed build. Verify sign-in, sign-out and account isolation in the authorized environment.
 
-## Proposed Folder Structure
+## Request and data boundaries
 
-```text
-src/
-  app/
-    (auth)/
-      sign-in/
-        page.tsx
-      sign-up/
-        page.tsx
-    (dashboard)/
-      dashboard/
-        page.tsx
-      jobs/
-        page.tsx
-        new/
-          page.tsx
-        [jobId]/
-          page.tsx
-          edit/
-            page.tsx
-    api/
-      auth/
-        [...nextauth]/
-          route.ts
-    layout.tsx
-    page.tsx
-    globals.css
+The browser session contains only expiry and the user's ID, name and email. Both reads and updates must be private and non-cacheable. Keep the database session token out of JSON and logs. React shares the session lookup within a server render. Every query still checks ownership. Development request and Server Function logging is disabled because URLs and arguments can include private drafts. Apply equivalent redaction at the host and in error reporting.
 
-  components/
-    ui/
-    layout/
-    forms/
-    empty-states/
+Set both auth URL variables to the same canonical HTTPS origin when hosted. The pinned Auth.js core uses `AUTH_URL` to infer host trust on a generic production server. `NEXTAUTH_URL` alone may leave the host untrusted. Validate host and scheme at ingress. Configure the ingress to overwrite forwarded client addresses and reject direct access to the origin. An IP syntax check cannot establish that the proxy supplied the value. Auth limits per IP per minute are 30 on sign-in, 60 each for callback and session, and 20 for general auth traffic. URL previews allow 10 single and 3 bulk requests per account per minute. A shared store timeout or error switches enforcement to independent per-process counters. Monitor fallback and confirm denials across replicas.
 
-  features/
-    auth/
-      auth-options.ts
-      require-user.ts
-    jobs/
-      actions.ts
-      components/
-      queries.ts
-      schemas.ts
-      types.ts
-    notes/
-      actions.ts
-      components/
-      queries.ts
-      schemas.ts
-    job-analysis/
-      components/
-      schemas.ts
-      types.ts
+[Home](../src/app/page.tsx) shows the public site or redirects signed-in users to `/dashboard`. Google sign-in uses `/sign-in` and Auth.js [database sessions](../src/features/auth/auth-options.ts). [The proxy](../src/proxy.ts) limits requests to sign-in and auth endpoints by IP. Keep the proxy beside the app directory under `src/`. Verify the optimized build includes it and returns plain text for a throttled sign-in page and JSON for a throttled API request, both with `Retry-After`. Each data operation separately requires authentication.
 
-  lib/
-    utils.ts
-    constants.ts
+The [workspace layout](../src/app/%28dashboard%29/layout.tsx) requires a user. Queries and Server Actions independently call [requireUser](../src/features/auth/require-user.ts) and scope data to that identity. Validate untrusted fields with feature schemas, check parent ownership, then mutate and revalidate or redirect. Return actionable validation errors without exposing underlying exceptions. See [ownership and deletion](schema.md#ownership-and-deletion).
 
-  server/
-    db/
-      prisma.ts
+### Dates and writes
 
-  styles/
-```
+[Calendar days](../src/lib/calendar.ts) use UTC components. Today comes from the server clock in the validated device zone, with UTC shown as the fallback. The browser checks the zone and day on hydration, focus, visibility restoration and a minute timer. Job and spreadsheet date order uses the literal day, nulls last, then newest creation and ascending ID.
 
-This structure keeps routes thin and feature code discoverable. Pages define route-level composition. Feature folders own domain-specific actions, queries, schemas, types, and components.
+[Write helpers](../src/lib/writes.ts) lock the account before related records. Manual creates use signed owner, operation and parent-specific draft IDs. An uncertain reply triggers a read before retry. Existing records use explicit intent and a checked version that advances even within a millisecond. Missing optional controls leave values alone. Blank controls clear fields, and empty marked groups clear lists. Confirmation dialogs identify the record being deleted. In-memory drafts have exit warnings and no persistent browser recovery.
 
-## File Conventions
+### Presentation and recovery
 
-- `features/*/actions.ts`: server actions that mutate data.
-- `features/*/queries.ts`: server-side data reads.
-- `features/*/schemas.ts`: Zod schemas for external input.
-- `features/*/types.ts`: feature-specific TypeScript types that are not already covered cleanly by Prisma.
-- `features/*/components/`: UI that is specific to one product feature.
-- `components/ui/`: reusable primitives such as buttons, inputs, textareas, badges, cards, and dialogs.
-- `components/layout/`: app shell, navigation, headers, and layout-level UI.
-- `components/forms/`: generic form helpers when reuse is real.
-- `components/empty-states/`: reusable empty states that are not tied to a single feature.
-- `server/db/prisma.ts`: Prisma client singleton and database access setup.
-- `lib/`: small framework-agnostic utilities and constants.
+The [public preview](../src/components/marketing/product-showcase.tsx) switches between local screenshots of the agenda, filtered roles and notes. Keep both themes and the narrow crops in [public/folio](../public/folio/) in sync with the [portfolio images](../public/screenshots/). Capture only fictional records in an isolated session. Exclude browser chrome, credentials, session details and private documents.
 
-Avoid broad utility files that become a dumping ground. A helper belongs in `lib/` only when it is genuinely shared across features.
+The [shell](../src/components/layout/app-shell.tsx) retains navigation during route loading and workspace errors. Error boundaries offer a new page read so a failed server render can recover. They never resubmit a mutation. Missing and inaccessible jobs share the same recovery screen.
 
-## Server and Client Boundaries
+The [role presets](../src/features/profiles/options.ts) support work across industries and custom titles. The five [contact searches](../src/features/contacts/search-suggestions.ts) include the company and role. They run only when someone follows a search link. Guidance uses job-specific evidence and can be skipped.
 
-Default to Server Components for pages and data-heavy views. Add Client Components only when the UI needs browser state, event handlers, transitions, or client-side interactivity.
+## Agenda and reminders
 
-Database access should stay server-side:
+The [dashboard query](../src/features/jobs/dashboard-queries.ts) reads the account’s roles, dated contacts and latest owned note in one repeatable-read snapshot. The [agenda](../src/features/jobs/dashboard-focus.ts) builds one event per dated field. Today’s deadlines precede overdue prompts, followed by today’s other events and future dates. Within a band, order by day, then deadline, contact, reminder, then stable job and contact IDs. The lead counts once. Shortcuts use the whole live set, including all ties and tomorrow through day seven. Fragment links use native navigation to preserve exact focus after reload. The six status links count jobs independently of commitments.
 
-- Server pages can call feature queries directly.
-- Server actions should validate inputs, check ownership, mutate data, and return or redirect.
-- Client Components should receive already-authorized data and call server actions through forms or controlled interactions.
+[Reminder writes](../src/features/jobs/reminder-actions.ts) compare the expected day and version. Contact writes also check the locked parent. Completion and removal require distinct confirmations and clear only that reminder. A deadline has no completion action. Rejected or archived jobs pause all their dates. Closed outreach pauses that person’s follow-up. [Reopening](../src/features/jobs/date-review.ts) checks a signed review of the affected dates and remaining causes inside the transaction. An elapsed deadline stays in Past. A paused reminder keeps its original day. No completion history is stored.
 
-This boundary keeps secrets, database access, and authorization checks out of the browser bundle.
+The [stage controls](../src/features/jobs/components/use-job-stage.ts) dispatch explicit change, archive or restore intents to one [guarded transition](../src/features/jobs/actions.ts). Check owner, version and original stage under lock. Archiving captures the immediate prior stage. Restore suggests that stage or explicitly offers Saved when unknown. A new destination requires a fresh review, even for Rejected where dates stay paused. Clear the previous stage on restoration. See [upgrade and recovery](schema.md#upgrade-and-recovery) before switching writers.
 
-## Data Flow
+## Jobs controls
 
-The typical data flow should be:
+Each [Jobs card](../src/features/jobs/components/job-list.tsx) has one native detail link around its content. The quick actions menu is a sibling. A text drag can also fire a click, so [RecordLink](../src/features/jobs/components/record-link.tsx) checks for an active selection before following pointer clicks. A table keeps seven cells and one role link. Its [positioned link area](../src/features/jobs/components/jobs-records.module.css) covers the row, with the menu trigger above it. Keep other interactive controls outside the primary link and above that area. Preserve the row identity and focus target across responsive reflow.
 
-1. Route page calls `requireUser()`.
-2. Route page calls a feature query scoped by `user.id`.
-3. Page composes feature components with authorized data.
-4. Forms submit to feature server actions.
-5. Server actions validate input with Zod, verify ownership, mutate with Prisma, and revalidate or redirect.
+For browser regression checks, use a synthetic list with two or more records. Open the second job by its company, metadata, date and bottom corner, using pointer and touch. Repeat on a table URL above and below 856 px. Tab to the link and menu separately. Verify Enter, Escape, a new tab, a text drag on the card and independent menu actions. Return from a scrolled, filtered list with both browser Back and the detail link. Check the URL, focused record and viewport position.
 
-This keeps route files readable while making the backend behavior easy to test and review.
+[The Jobs page](../src/app/%28dashboard%29/jobs/page.tsx) reads applied state through [list-params.ts](../src/features/jobs/list-params.ts). Default to active jobs, newest first, in cards. Preserve `status=archived`, `layout=table`, `q`, `statuses`, `remoteTypes`, `employmentTypes` and `sort`. The parser also accepts legacy singular filters. Change parsing, serialization and [query parameter tests](../src/features/jobs/list-params.test.ts) together.
 
-## Validation and Errors
+Keep editable inputs controlled. Editing a draft must leave results unchanged until Apply. Pending changes remain visible when Filters is collapsed. Removing an applied chip also removes its draft counterpart immediately and preserves other edits. Clear resets the inputs, chips, URL filters and results while retaining view and layout. Keep the toggle stable and the panel open across edits. Check navigation and reload for stale drafts. Read event values before state updaters run.
 
-Validation should happen at the boundary where untrusted input enters the system. For this app, that usually means server actions.
+[Return navigation](../src/features/jobs/components/record-link.tsx) keeps up to 20 applied list contexts per tab, scoped to the signed-in account. An opaque key follows Details and Edit. The selected role, adjacent IDs and viewport offset guide focus after sorting or removal. The fallback order is next, previous, then the result count. Agenda keeps its filter and source separately. Without tab storage a direct link carries normalized list parameters. [Return paths](../src/features/jobs/return-path.ts) are rebuilt from allowed local routes. Never include drafts or full records.
 
-Use user-facing error messages for predictable validation problems. Keep internal database or stack details out of rendered UI. Unexpected errors should be logged by the server environment and surfaced to users as a generic failure state.
+The [list](../src/features/jobs/components/job-list.tsx) reuses identical date and stage elements only within its server render. [Quick actions](../src/features/jobs/components/job-quick-actions.tsx) initialize menu content and write state on first open. Keep that state mounted while a confirmation or save can outlive its menu.
 
-## UI Expectations
+For browser review, start from a filtered URL, change a draft, apply it, remove a chip, clear and reload. Check focus and keyboard access, empty results and both themes. On narrow screens even a table URL shows cards. The [root layout](../src/app/layout.tsx) reads the theme cookie and defaults to dark. Start visual changes from [global styles](../src/app/globals.css), [shared primitives](../src/components/ui/) and the [workspace shell](../src/components/layout/app-shell.tsx).
 
-The app is an operational tracker, not a marketing page. Prioritize dense but clear workflows:
+## Imports and exports
 
-- Fast job creation.
-- Scannable job list and dashboard counts.
-- Clear status controls.
-- Useful empty, loading, and error states.
-- Accessible form labels, keyboard-friendly controls, and semantic structure.
+Company and title each need a letter from any script. [Fixed API requests](../src/features/jobs/importers/fixed-api-json.ts) require JSON for parsed bodies, reject redirects and enforce a 10-second timeout and a 1,000,000-byte limit while reading. Guarded public requests open a fresh connection for each checked destination. Some translation-only networks can fail validation. Manual entry remains available. [Description conversion](../src/features/jobs/importers/html-to-plain-text.ts) rejects traversal deeper than 128 levels or output above 1,000,000 UTF-16 code units including generated separators before whitespace normalization. These limits apply after parsing.
+
+The export text guard covers leading invisible controls and full-width formula prefixes. CSV also quotes fields with tabs or semicolons. Import text columns as text in spreadsheet software. Editing or resaving a CSV can change how the next reader interprets it.
+
+- **URL import** runs through [source detection](../src/features/jobs/importers/job-url.ts) and [adapters](../src/features/jobs/importers/import-job-url.ts). Use fixed public API destinations or the [guarded fetcher](../src/features/jobs/importers/safe-public-html-fetch.ts). It checks public DNS answers, pins connections, rechecks HTML redirects, rejects JSON redirects and bounds time, size and content type. Keep credentials, script execution and private destinations out. Only classify a posting as unavailable on verified source-specific evidence.
+- **Single and bulk review** use separate [per-user limits](../src/features/jobs/import-rate-limit.ts). URL preview fills blanks and preserves manual entries. Only successful source lines can be reviewed. Manual capture stays independent.
+- **Duplicate decisions** apply to CSV and both URL flows. [Validation](../src/features/jobs/import-validation.ts) compares every owned job, including rejected and archived jobs, and earlier eligible lines in source order. [URL comparison](../src/features/jobs/importers/duplicate-detection.ts) removes fragments and preserves query order and case. Exact matches always skip. Matching normalized company and title default to Skip. Choosing a separate application requires a signed per-line offer bound to the incoming job and matches, a refreshed preview and explicit confirmation. Edits invalidate review. No existing application is updated.
+- **Confirmation** uses a [signed revision](../src/features/jobs/job-persistence.ts) bound to the account, request, normalized rows, decisions and match evidence. [Server actions](../src/features/jobs/import-actions.ts) reparse the original CSV with its indexed mapping and corrections, or revalidate URL drafts without another retrieval. Recheck matches under the same account lock as manual writes. A changed review cannot silently insert a different subset. CSV and single imports commit atomically. Bulk uses a transaction per eligible line in source order, preserves successful siblings and reconciles lost responses by [receipt](schema.md#ownership-and-deletion).
+- **Transport** allows 4 MiB for a complete Server Action request. CSV files allow 2 MiB, 500 data rows and up to 512 columns. The CSV mapping, selections and corrections share 1 MiB. Reviewed URL data allows 3 MiB. Serialized CSV jobs and repeated match evidence each have a 4 MiB safety bound. Split oversized batches. Resume uploads allow 3 MiB for TXT, DOCX and PDF and require 200–12,000 readable characters. Verify host limits separately.
+- **Downloads** use account-scoped handlers with `no-store`. [CSV](../src/app/%28dashboard%29/jobs/export/route.ts) accepts `status=active` or `status=archived` and defaults to all jobs. [XLSX](../src/app/%28dashboard%29/jobs/export/xlsx/route.ts) applies list filters and sorting. Both export note counts, omit private note bodies and profile data, and [neutralize spreadsheet formulas](../src/features/jobs/spreadsheet-cell.ts) during serialization.
+
+## AI and private content
+
+The [provider client](../src/features/ai-usage/openai-client.ts) disables SDK logging even with a debug environment. Keep prompts, responses, provider credentials and session material out of host diagnostics.
+
+The profile uses one controlled draft. Discard resets edits, uploaded files and pending suggestions. Applying reviewed suggestions changes the draft until an explicit save. Server-side services send task-specific text to OpenAI. Resume import can send parsed text for suggestions **before** a profile is saved. Matching and prep can include profile and resume context. Treat source material as untrusted, preserve [prompt safeguards](../src/lib/ai-hardening.ts) and validate structured responses. Keep credentials, prompts, resume text and raw responses out of diagnostics. See [AI usage](schema.md#ai-usage) for reservations and what the application stores.
+
+The [analysis action](../src/features/job-analysis/actions.ts) accepts a saved description of at least 80 trimmed characters and at most 10,000 total. After generation and settlement it locks the owned job and checks the source and analysis revision again before saving the analysis, provenance and run together. Generation runs outside the lock. A stale or unknown analysis remains readable with a warning.
+
+[Optional insights](../src/features/jobs/components/ai-insights-panel.tsx) follow contacts and notes. Interview prep needs saved analysis. Match additionally requires a saved profile, which may be partial. Both use the role, company, work mode, employment type, saved analysis and available profile fields including up to 6,000 normalized resume characters. They exclude standalone links, locations, contacts and notes. Reports stay in component state across tab and disclosure changes. Changing inputs, jobs or accounts, leaving, signing out or reloading clears them. A failed or uncertain settlement cannot produce a success.

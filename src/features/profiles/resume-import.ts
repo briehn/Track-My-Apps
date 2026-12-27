@@ -1,6 +1,6 @@
-import { MAX_PROFILE_RESUME_EXTRACTION_CHARS } from "@/features/profiles/schemas";
+import { MAX_PROFILE_RESUME_EXTRACTION_CHARS, MAX_RESUME_UPLOAD_BYTES } from "@/features/profiles/schemas";
 
-export const MAX_RESUME_UPLOAD_BYTES = 3 * 1024 * 1024;
+export { MAX_RESUME_UPLOAD_BYTES };
 
 export const SUPPORTED_RESUME_FILE_EXTENSIONS = [
   ".txt",
@@ -68,10 +68,12 @@ export function detectResumeImportFormat(
 }
 
 function normalizeExtractedResumeText(value: string) {
+  // Start whitespace matching only at the beginning of each run. Retrying
+  // from each space can block the event loop on padded multi-MiB files.
   return value
     .replace(/\u0000/g, "")
     .replace(/\r\n/g, "\n")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/(?<![ \t])[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -93,7 +95,9 @@ async function extractTextByFormat(format: ResumeImportFormat, buffer: Buffer) {
 
   try {
     const result = await parser.getText();
-    return result.text;
+    // pdf-parse adds page counters to .text. They are neither resume content
+    // nor evidence toward the minimum length.
+    return result.pages.map((page) => page.text).join("\n\n");
   } finally {
     try {
       await parser.destroy();
@@ -111,7 +115,7 @@ export async function extractResumeTextFromUploadFile(file: File) {
   if (file.size > MAX_RESUME_UPLOAD_BYTES) {
     throw new ResumeImportError(
       "FILE_TOO_LARGE",
-      `Resume files must be ${Math.floor(MAX_RESUME_UPLOAD_BYTES / (1024 * 1024))} MB or smaller.`,
+      `Resume files must be ${Math.floor(MAX_RESUME_UPLOAD_BYTES / (1024 * 1024))} MiB or smaller.`,
     );
   }
 
@@ -146,7 +150,7 @@ export async function extractResumeTextFromUploadFile(file: File) {
   if (normalizedText.length > MAX_PROFILE_RESUME_EXTRACTION_CHARS) {
     throw new ResumeImportError(
       "TEXT_TOO_LONG",
-      `Extracted resume text is too long (${normalizedText.length.toLocaleString()} characters). Keep it under ${MAX_PROFILE_RESUME_EXTRACTION_CHARS.toLocaleString()} characters.`,
+      `Extracted resume text is too long (${normalizedText.length.toLocaleString()} characters). Shorten it to at most ${MAX_PROFILE_RESUME_EXTRACTION_CHARS.toLocaleString()} characters.`,
     );
   }
 

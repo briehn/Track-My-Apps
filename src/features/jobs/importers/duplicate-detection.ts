@@ -16,10 +16,16 @@ type FindJobsForUser = (userId: string) => Promise<ExistingJobForDuplicateDetect
 
 function normalizeLabel(value: string) {
   return value
-    .toLocaleLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .replace(/\s+/g, " ");
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\p{P}\s]+/gu, " ")
+    .trim();
+}
+
+export function companyTitleKey(value: { company?: string; title?: string }) {
+  const company = normalizeLabel(value.company ?? ""),
+    title = normalizeLabel(value.title ?? "");
+  return company && title ? JSON.stringify([company, title]) : undefined;
 }
 
 export function normalizeJobUrl(value: string | undefined | null) {
@@ -52,22 +58,10 @@ export function findJobDraftDuplicate(
       (job) => normalizeJobUrl(job.url) === normalizedDraftUrl,
     );
 
-    return duplicateByUrl
-      ? { jobId: duplicateByUrl.id, reason: "URL" }
-      : undefined;
+    if (duplicateByUrl) return { jobId: duplicateByUrl.id, reason: "URL" };
   }
-
-  if (!draft.company || !draft.title) {
-    return undefined;
-  }
-
-  const normalizedDraftCompanyTitle = `${normalizeLabel(draft.company)}::${normalizeLabel(draft.title)}`;
-  const duplicateByCompanyTitle = existingJobs.find(
-    (job) =>
-      `${normalizeLabel(job.company)}::${normalizeLabel(job.title)}` ===
-      normalizedDraftCompanyTitle,
-  );
-
+  const pair = companyTitleKey(draft);
+  const duplicateByCompanyTitle = pair && existingJobs.find((job) => companyTitleKey(job) === pair);
   return duplicateByCompanyTitle
     ? { jobId: duplicateByCompanyTitle.id, reason: "COMPANY_TITLE" }
     : undefined;

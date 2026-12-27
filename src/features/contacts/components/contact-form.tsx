@@ -1,114 +1,181 @@
 "use client";
 
-import { useActionState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  createJobContact,
-  updateJobContact,
-  type ContactActionState,
+  createJobContact, updateJobContact,
 } from "@/features/contacts/actions";
 import {
-  JOB_CONTACT_TYPES,
-  OUTREACH_STATUSES,
-  jobContactTypeLabels,
-  outreachStatusLabels,
+  JOB_CONTACT_TYPES, OUTREACH_STATUSES, jobContactTypeLabels, outreachStatusLabels,
 } from "@/features/contacts/options";
 import type { JobContact } from "@/features/contacts/queries";
+import { useDirtyGuard } from "@/hooks/use-dirty-guard";
+import { pauseReasons } from "@/features/jobs/dashboard-focus";
+import type { ApplicationStatus } from "@/features/jobs/status";
+import { useDateReview } from "@/features/jobs/components/use-date-review";
+import { dayKey } from "@/lib/calendar";
 
 type ContactFormProps = {
+  status: ApplicationStatus;
   jobId: string;
   defaultCompany: string;
+  parentUpdatedAt: Date;
+  draftToken?: string;
   contact?: JobContact;
+  onBusy: (pending: boolean) => void;
+  onDirty: (dirty: boolean) => void;
+  onSaved: () => void;
 };
 
-const initialState: ContactActionState = {};
+const labels = {
+  name: "Name",
+  contactType: "Contact type",
+  title: "Role / title",
+  company: "Company",
+  profileUrl: "Profile URL",
+  email: "Email",
+  outreachStatus: "Outreach status",
+  lastContactedAt: "Last contacted",
+  followUpAt: "Follow-up",
+  relevanceNotes: "Why they are relevant",
+  notes: "Outreach notes",
+};
+type Field = keyof typeof labels;
+const fields = Object.keys(labels) as Field[];
+const selectClass = "folio-field mt-1";
 
-function toDateInputValue(date: Date | null | undefined) {
-  return date ? date.toISOString().slice(0, 10) : "";
+function initialValues(company: string, contact?: JobContact): Record<Field, string> {
+  return {
+    name: contact?.name ?? "",
+    contactType: contact?.contactType ?? "RECRUITER",
+    title: contact?.title ?? "",
+    company: contact ? contact.company ?? "" : company,
+    profileUrl: contact?.profileUrl ?? "",
+    email: contact?.email ?? "",
+    outreachStatus: contact?.outreachStatus ?? "NOT_CONTACTED",
+    lastContactedAt: contact?.lastContactedAt ? dayKey(contact.lastContactedAt) : "",
+    followUpAt: contact?.followUpAt ? dayKey(contact.followUpAt) : "",
+    relevanceNotes: contact?.relevanceNotes ?? "",
+    notes: contact?.notes ?? "",
+  };
 }
 
-export function ContactForm({ jobId, defaultCompany, contact }: ContactFormProps) {
-  const isEditing = Boolean(contact);
-  const [state, formAction, isPending] = useActionState(
-    isEditing ? updateJobContact : createJobContact,
-    initialState,
+export function ContactForm(props: ContactFormProps) {
+  const { jobId, onSaved, onDirty, onBusy } = props;
+  // A router refresh must never move an open draft onto another version.
+  const [{ status, contact, draftToken, parentUpdatedAt, defaultCompany }] = useState(props);
+  const [baseline] = useState(() => initialValues(defaultCompany, contact));
+  const [values, setValues] = useState(baseline);
+  const reasons = pauseReasons(status, values.outreachStatus === "CLOSED");
+  const dirty = fields.some((field) => values[field] !== baseline[field]);
+  const ref = useRef<HTMLFormElement>(null);
+  const bypass = useDirtyGuard(dirty, () => setValues(baseline));
+  const save = useRef<HTMLButtonElement>(null);
+  const { state, submit, pending, dialog } = useDateReview(
+    contact ? updateJobContact : createJobContact,
+    save,
+    () => { bypass(); onSaved(); },
   );
-  const fieldId = (name: string) => `${isEditing ? `contact-${contact?.id}` : "new-contact"}-${name}`;
+
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => onBusy(pending), [pending, onBusy]);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [state, pending]);
+
+  function field(name: Field) {
+    const error = state.fieldErrors?.[name]?.[0];
+    const id = `contact-${contact?.id ?? "new"}-${name}`;
+    const control = {
+      id, name, value: values[name],
+      "aria-invalid": error ? true : undefined,
+      "aria-describedby": error ? id + "-error" : undefined,
+      onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+        const value = event.currentTarget.value;
+        setValues((current) => ({ ...current, [name]: value }));
+      },
+    };
+    const multiline = name === "relevanceNotes" || name === "notes";
+    return (
+      <div key={name} className={multiline ? "min-[480px]:col-span-2" : "min-w-0"}>
+        <label htmlFor={id} className="text-sm font-semibold">
+          {labels[name]}{name === "name" && <span className="folio-meta"> · Required</span>}
+        </label>
+        {name === "contactType" ? (
+          <select {...control} className={selectClass}>
+            {JOB_CONTACT_TYPES.map((key) => <option key={key} value={key}>{jobContactTypeLabels[key]}</option>)}
+          </select>
+        ) : name === "outreachStatus" ? (
+          <select {...control} className={selectClass}>
+            {OUTREACH_STATUSES.map((key) => <option key={key} value={key}>{outreachStatusLabels[key]}</option>)}
+          </select>
+        ) : multiline ? (
+          <Textarea
+            {...control}
+            className="min-h-20"
+            placeholder={name === "notes" ? "What did you discuss?"
+              : "Former colleague, team lead…"}
+          />
+        ) : (
+          <Input
+            {...control}
+            required={name === "name"}
+            autoComplete="off"
+            spellCheck={name === "profileUrl" || name === "email" ? false : undefined}
+            type={name.endsWith("At") ? "date" : name === "profileUrl" ? "url" : name === "email" ? "email" : "text"}
+            placeholder={name === "profileUrl" ? "https://…" : undefined}
+          />
+        )}
+        {name === "contactType" && values.contactType === "ENGINEER" && (
+          <p className="folio-meta mt-1">Choose Other for teammates outside engineering.</p>
+        )}
+        {name === "followUpAt" && values.followUpAt && reasons.length > 0 ? (
+          <p className="folio-meta mt-1">Stays paused · {reasons.join(" · ")}</p>
+        ) : null}
+        {name === "outreachStatus" && values.outreachStatus === "CLOSED" ? (
+          <p className="folio-meta mt-1">Closed pauses this person’s follow-up. It does not record outreach.</p>
+        ) : null}
+        {error ? <p id={id + "-error"} className="mt-1 text-sm text-destructive">{error}</p> : null}
+      </div>
+    );
+  }
 
   return (
-    <form action={formAction} className="space-y-4">
+    <form
+      ref={ref}
+      noValidate
+      action={submit}
+      className="space-y-4"
+    >
       <input type="hidden" name="jobId" value={jobId} />
-      {contact ? <input type="hidden" name="contactId" value={contact.id} /> : null}
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor={fieldId("name")} className="text-sm font-medium text-slate-950 dark:text-slate-100">
-            Name
-          </label>
-          <Input id={fieldId("name")} name="name" defaultValue={contact?.name} required />
-          {state.fieldErrors?.name?.[0] ? <p className="mt-1 text-sm text-red-600">{state.fieldErrors.name[0]}</p> : null}
-        </div>
-        <div>
-          <label htmlFor={fieldId("contactType")} className="text-sm font-medium text-slate-950 dark:text-slate-100">
-            Contact type
-          </label>
-          <select
-            id={fieldId("contactType")}
-            name="contactType"
-            defaultValue={contact?.contactType ?? "RECRUITER"}
-            className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:focus:ring-slate-700"
-          >
-            {JOB_CONTACT_TYPES.map((contactType) => <option key={contactType} value={contactType}>{jobContactTypeLabels[contactType]}</option>)}
-          </select>
-          {state.fieldErrors?.contactType?.[0] ? <p className="mt-1 text-sm text-red-600">{state.fieldErrors.contactType[0]}</p> : null}
-        </div>
-        <div>
-          <label htmlFor={fieldId("title")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Role / title</label>
-          <Input id={fieldId("title")} name="title" defaultValue={contact?.title ?? ""} placeholder="Engineering Manager" />
-        </div>
-        <div>
-          <label htmlFor={fieldId("company")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Company</label>
-          <Input id={fieldId("company")} name="company" defaultValue={contact?.company ?? defaultCompany} />
-        </div>
-        <div>
-          <label htmlFor={fieldId("profileUrl")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Profile URL <span className="font-normal text-slate-500">(optional)</span></label>
-          <Input id={fieldId("profileUrl")} name="profileUrl" type="url" defaultValue={contact?.profileUrl ?? ""} placeholder="https://..." />
-          {state.fieldErrors?.profileUrl?.[0] ? <p className="mt-1 text-sm text-red-600">{state.fieldErrors.profileUrl[0]}</p> : null}
-        </div>
-        <div>
-          <label htmlFor={fieldId("email")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Email <span className="font-normal text-slate-500">(optional)</span></label>
-          <Input id={fieldId("email")} name="email" type="email" defaultValue={contact?.email ?? ""} />
-          {state.fieldErrors?.email?.[0] ? <p className="mt-1 text-sm text-red-600">{state.fieldErrors.email[0]}</p> : null}
-        </div>
-        <div>
-          <label htmlFor={fieldId("outreachStatus")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Outreach status</label>
-          <select id={fieldId("outreachStatus")} name="outreachStatus" defaultValue={contact?.outreachStatus ?? "NOT_CONTACTED"} className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:focus:ring-slate-700">
-            {OUTREACH_STATUSES.map((status) => <option key={status} value={status}>{outreachStatusLabels[status]}</option>)}
-          </select>
-        </div>
-        <div>
-          <label htmlFor={fieldId("lastContactedAt")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Last contacted <span className="font-normal text-slate-500">(optional)</span></label>
-          <Input id={fieldId("lastContactedAt")} name="lastContactedAt" type="date" defaultValue={toDateInputValue(contact?.lastContactedAt)} />
-        </div>
-        <div>
-          <label htmlFor={fieldId("followUpAt")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Follow-up <span className="font-normal text-slate-500">(optional)</span></label>
-          <Input id={fieldId("followUpAt")} name="followUpAt" type="date" defaultValue={toDateInputValue(contact?.followUpAt)} />
-        </div>
-      </div>
-
-      <div>
-        <label htmlFor={fieldId("relevanceNotes")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Why they are relevant <span className="font-normal text-slate-500">(optional)</span></label>
-        <Textarea id={fieldId("relevanceNotes")} name="relevanceNotes" className="min-h-20" defaultValue={contact?.relevanceNotes ?? ""} placeholder="For example, they work on the team or are a former colleague." />
-      </div>
-      <div>
-        <label htmlFor={fieldId("notes")} className="text-sm font-medium text-slate-950 dark:text-slate-100">Outreach notes <span className="font-normal text-slate-500">(optional)</span></label>
-        <Textarea id={fieldId("notes")} name="notes" className="min-h-20" defaultValue={contact?.notes ?? ""} placeholder="Keep a concise record of what you discussed or plan to send." />
-      </div>
-      {state.formError ? <p className="text-sm text-red-600" role="alert">{state.formError}</p> : null}
-      <Button type="submit" disabled={isPending}>{isPending ? "Saving..." : isEditing ? "Save contact" : "Add contact"}</Button>
+      <input type="hidden" name="parentUpdatedAt" value={parentUpdatedAt.toISOString()} />
+      <input type="hidden" name="intent" value={contact ? "update-contact" : "create-contact"} />
+      {contact ? (
+        <>
+          <input type="hidden" name="contactId" value={contact.id} />
+          <input type="hidden" name="expectedUpdatedAt" value={contact.updatedAt.toISOString()} />
+        </>
+      ) : <input type="hidden" name="draftToken" value={draftToken} />}
+      <fieldset disabled={pending} className="grid min-w-0 gap-4 min-[480px]:grid-cols-2">
+        <legend className="sr-only">Contact details</legend>
+        {fields.slice(0, 6).map(field)}
+      </fieldset>
+      <fieldset disabled={pending} className="grid min-w-0 gap-4 min-[480px]:grid-cols-2">
+        <legend className="mb-2 w-full border-t pt-4 font-bold">Outreach</legend>
+        <div className="min-[480px]:col-span-2">{field("outreachStatus")}</div>
+        {fields.slice(7).map(field)}
+      </fieldset>
+      {dialog}
+      {state.formError && !dialog ? (
+        <p role="alert" className="text-sm text-destructive">
+          {state.formError}{" "}
+          <a className="underline" href={`/jobs/${jobId}#contacts`} target="_blank" rel="noreferrer">Compare in a new tab</a>
+        </p>
+      ) : null}
+      <Button type="submit" ref={save} disabled={pending}>{pending ? "Saving…" : contact ? "Save contact" : "Add contact"}</Button>
     </form>
   );
 }

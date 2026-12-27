@@ -33,17 +33,23 @@ const loggedFallbackPolicies = new Set<string>();
 
 function hasRedisRateLimitEnv() {
   const redisUrl = process.env.UPSTASH_REDIS_REST_URL ?? process.env.KV_REST_API_URL;
-  const redisToken =
-    process.env.UPSTASH_REDIS_REST_TOKEN ?? process.env.KV_REST_API_TOKEN;
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN ?? process.env.KV_REST_API_TOKEN;
 
   return Boolean(redisUrl && redisToken);
 }
 
 export function createInMemoryJobUrlImportRateLimiter() {
   const requests = new Map<string, InMemoryRequest>();
+  let nextSweep = 0;
 
   return {
     consume(policy: JobUrlImportRateLimitPolicy, userId: string, now = Date.now()) {
+      if (now >= nextSweep) {
+        for (const [key, entry] of requests) {
+          if (entry.reset <= now) requests.delete(key);
+        }
+        nextSweep = now + policy.windowMs;
+      }
       const requestKey = `${policy.prefix}:${userId}`;
       const existing = requests.get(requestKey);
 
@@ -61,19 +67,14 @@ export function createInMemoryJobUrlImportRateLimiter() {
 
 const inMemoryRateLimiter = createInMemoryJobUrlImportRateLimiter();
 
-async function canStartJobUrlImport(
-  policy: JobUrlImportRateLimitPolicy,
-  userId: string,
-) {
-  const logFallbackOnce = (message: string, error?: unknown) => {
+async function canStartJobUrlImport(policy: JobUrlImportRateLimitPolicy, userId: string) {
+  const logFallbackOnce = (message: string) => {
     if (loggedFallbackPolicies.has(policy.prefix)) {
       return;
     }
 
     loggedFallbackPolicies.add(policy.prefix);
-    console.warn(message, {
-      ...(error instanceof Error ? { errorMessage: error.message } : {}),
-    });
+    console.warn(message);
   };
 
   if (!hasRedisRateLimitEnv()) {
@@ -95,9 +96,10 @@ async function canStartJobUrlImport(
     }
 
     const result = await ratelimiter.limit(userId);
+    if (result.reason === "timeout") throw new Error("Rate limit store timeout");
     return result.success;
-  } catch (error) {
-    logFallbackOnce("Job URL import rate limiting fell back to memory.", error);
+  } catch {
+    logFallbackOnce("Job URL import rate limiting fell back to memory.");
     return inMemoryRateLimiter.consume(policy, userId);
   }
 }

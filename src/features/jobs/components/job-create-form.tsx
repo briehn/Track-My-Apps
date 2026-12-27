@@ -1,137 +1,214 @@
 "use client";
-
-import Link from "next/link";
-import { useActionState, useEffect, useState, useTransition } from "react";
-
+import { useRouter } from "next/navigation";
+import { unstable_rethrow } from "next/navigation";
+import { useRef, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { createJob, type CreateJobActionState } from "@/features/jobs/actions";
-import { JobFormFields } from "@/features/jobs/components/job-form-fields";
-import {
-  importJobUrlForCurrentUser,
-  type JobUrlImportActionResult,
-} from "@/features/jobs/import-url-actions";
+import { Input } from "@/components/ui/input";
+import { useDirtyGuard } from "@/hooks/use-dirty-guard";
+import { useFormWrite } from "@/hooks/use-form-write";
+import { createJob } from "../actions";
+import { importJobUrlForCurrentUser, type JobUrlImportActionResult } from "../import-url-actions";
 import {
   getFirstInvalidJobFormField,
   mergeImportedJobDraft,
   type JobFormValues,
-} from "@/features/jobs/job-form-state";
+} from "../job-form-state";
+import { JobFormFields } from "./job-form-fields";
+import { ReviewOutcome, RowEvidence } from "./row-evidence";
+import { useImportReview } from "./use-import-review";
 
-const initialState: CreateJobActionState = {};
-
-function ImportNotice({ result }: { result: JobUrlImportActionResult }) {
-  if (!result.success) {
-    return (
-      <div
-        role="alert"
-        className={result.unavailable
-          ? "rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-          : "rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"}
-      >
-        {result.message}
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-      <p>Job details imported. Review and save when ready.</p>
-      {result.duplicate ? (
-        <p>
-          This job may already be in your tracker. {" "}
-          <Link href={`/jobs/${result.duplicate.jobId}`} className="font-medium underline underline-offset-2">
-            View existing job
-          </Link>
-        </p>
-      ) : null}
-      {result.warnings.map((warning) => (
-        <p key={warning.code} className="text-amber-800">
-          {warning.message}
-        </p>
-      ))}
-    </div>
-  );
-}
-
-export function JobCreateForm() {
+export function JobCreateForm({ draftToken }: { draftToken: string }) {
+  const router = useRouter();
+  const [token] = useState(draftToken);
   const [values, setValues] = useState<JobFormValues>({});
-  const [importUrl, setImportUrl] = useState("");
-  const [importResult, setImportResult] = useState<JobUrlImportActionResult>();
-  const [isImporting, startImportTransition] = useTransition();
-  const [state, formAction, isPending] = useActionState(
-    createJob,
-    initialState,
-  );
-
+  const manual = useRef<JobFormValues>({});
+  const [posting, setPosting] = useState("");
+  const [source, setSource] = useState<JobUrlImportActionResult>();
+  const [fetching, setFetching] = useState(false);
+  const seq = useRef(0);
+  const { result, progress, pending: reviewing, locked, run, invalidate, separate } = useImportReview();
+  const bypass = useDirtyGuard(!!posting || Object.values(values).some(Boolean), () => {
+    seq.current++;
+    setPosting("");
+    setSource(undefined);
+    setValues({});
+    invalidate(true);
+  });
+  function done() {
+    bypass();
+    router.push("/jobs");
+  }
+  const { state, pending, submit } = useFormWrite(createJob, {}, done);
+  const busy = fetching || pending || reviewing;
+  const row = result.preview?.rows[0];
+  const errors = source?.success ? row?.fieldErrors : state.fieldErrors;
   useEffect(() => {
-    const firstInvalidField = getFirstInvalidJobFormField(state.fieldErrors);
-
-    if (firstInvalidField) {
-      document.getElementById(firstInvalidField)?.focus();
-    }
-  }, [state.fieldErrors]);
-
-  const handleImport = () => {
-    const submittedUrl = importUrl;
-
-    startImportTransition(async () => {
-      const result = await importJobUrlForCurrentUser(submittedUrl);
-      setImportResult(result);
-
-      if (result.success) {
-        setValues((currentValues) => mergeImportedJobDraft(currentValues, result.seed));
+    if (busy) return;
+    const first = getFirstInvalidJobFormField(errors);
+    if (first) document.getElementById(first)?.focus();
+    else if (!source?.success && state.formError) document.getElementById("create-error")?.focus();
+  }, [errors, busy, state.formError, source?.success]);
+  async function previewSource() {
+    if (busy || !posting.trim()) return;
+    const revision = ++seq.current;
+    setFetching(true);
+    try {
+      const next = await importJobUrlForCurrentUser(posting, token);
+      if (seq.current !== revision) return;
+      setSource(next);
+      if (next.success) {
+        manual.current = values;
+        const draft = mergeImportedJobDraft(values, next.seed);
+        setValues(draft);
+        await run(
+          { kind: "single", proof: next.proof, items: [{ line: 1, selected: true, draft }] },
+          "preview",
+        );
       }
-    });
-  };
-
+    } catch (error) {
+      unstable_rethrow(error);
+      if (seq.current === revision)
+        setSource({ success: false, message: "Preview failed. Retry or enter the job manually." });
+    } finally {
+      setFetching(false);
+    }
+  }
+  async function reviewedSave(action: "preview" | "lookup" | "confirm") {
+    if (!source?.success) return;
+    const next = await run(
+      { kind: "single", proof: source.proof, items: [{ line: 1, selected: true, draft: values }] },
+      action,
+    );
+    if (next?.saved?.[1]) done();
+  }
   return (
-    <form action={formAction} className="space-y-6">
-      {state.formError ? (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {state.formError}
-        </div>
-      ) : null}
-
-      <div className="space-y-3 border-b border-slate-200 pb-5">
-        <div>
-          <label htmlFor="importUrl" className="text-sm font-medium text-slate-950">
-            Job posting URL
-          </label>
-          <p className="mt-1 text-sm text-slate-600">
-            Import supported job details, then review them below.
-          </p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            id="importUrl"
-            value={importUrl}
-            onChange={(event) => setImportUrl(event.currentTarget.value)}
-            type="url"
-            placeholder="https://..."
-            className="h-10 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-          />
-          <Button type="button" onClick={handleImport} disabled={isImporting || !importUrl.trim()}>
-            {isImporting ? "Importing..." : "Import from URL"}
-          </Button>
-        </div>
-        {importResult ? <ImportNotice result={importResult} /> : null}
-      </div>
-
-      <JobFormFields
-        errors={state.fieldErrors}
-        values={values}
-        onValueChange={(fieldName, value) => {
-          setValues((currentValues) => ({
-            ...currentValues,
-            [fieldName]: value,
-          }));
+    <div className="space-y-5">
+      <form
+        method="post"
+        aria-busy={fetching}
+        noValidate
+        className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted p-4 sm:px-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void previewSource();
         }}
-      />
-
-      <div className="flex justify-end">
-        <Button type="submit" disabled={isPending}>
-          {isPending ? "Saving..." : "Save job"}
-        </Button>
-      </div>
-    </form>
+      >
+        <div className="min-w-0 grow basis-72">
+          <label htmlFor="posting-url" className="text-sm font-semibold">Job posting URL <span className="folio-meta">· Optional</span></label>
+          <Input
+            id="posting-url"
+            name="posting"
+            type="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="https://…"
+            value={posting}
+            disabled={busy || !!source?.success || locked}
+            aria-invalid={source && !source.success ? true : undefined}
+            aria-describedby={source && !source.success ? "posting-error" : undefined}
+            onChange={(e) => {
+              setPosting(e.currentTarget.value);
+              setSource(undefined);
+            }}
+          />
+        </div>
+        {source?.success ? (
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              disabled={busy || locked}
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    "Discard the imported draft and return to your previous manual entries?",
+                  )
+                )
+                  return;
+                setValues(manual.current);
+                setSource(undefined);
+                invalidate(true);
+                setPosting("");
+              }}
+            >
+              Cancel URL import
+            </Button>
+            <div className="basis-full space-y-1 text-sm" role="status">
+              <p className="font-semibold">Preview from <bdi>{source.seed.source ?? "posting"}</bdi> · Unsaved</p>
+              <p>Only empty fields were filled. Check the details and <a href="#review" className="font-semibold underline underline-offset-4">review this job</a> before saving.</p>
+              {source.warnings.map((w, i) => (
+                <p className="text-deadline" key={i}>{w.message}</p>
+              ))}
+            </div>
+          </>
+        ) : (
+          <Button type="submit" size="lg" variant="secondary" disabled={busy || !posting.trim()}>
+            {fetching ? "Previewing…" : "Preview URL"}
+          </Button>
+        )}
+        {source && !source.success && <p role="alert" id="posting-error" className="basis-full text-sm text-destructive">{source.message} You can enter the details below.</p>}
+      </form>
+      <form
+        method="post"
+        noValidate
+        className="space-y-5 rounded-lg border bg-card p-4 sm:p-6"
+        aria-busy={busy}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy || source?.success) return;
+          submit(new FormData(e.currentTarget));
+        }}
+      >
+        <input type="hidden" name="draftToken" value={token} />
+        <input type="hidden" name="intent" value="create-job" />
+        {!source?.success && state.formError && <p role="alert" id="create-error" tabIndex={-1} className="text-sm text-destructive">{state.formError}</p>}
+        <fieldset disabled={pending || fetching || locked} className="min-w-0 space-y-5">
+          <JobFormFields
+            errors={errors}
+            values={values}
+            onValueChange={(field, value) => {
+              invalidate();
+              setValues((current) => ({ ...current, [field]: value }));
+            }}
+          />
+          {source?.success ? (
+            <section id="review" tabIndex={-1} className="space-y-3 border-t pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="folio-section flex flex-wrap items-center gap-x-3">
+                  Review before saving
+                  {row && !result.uncertain && <ReviewOutcome row={row} stale={!result.token} />}
+                </h2>
+                <Button type="button" variant="secondary" onClick={() => reviewedSave("preview")}>
+                  Refresh preview
+                </Button>
+              </div>
+              {!result.token && !busy && (
+                <p className="border-l-4 border-accent-foreground bg-accent p-3 text-sm font-medium text-accent-foreground" role="status">
+                  {row ? "Previous preview is out of date." : "No preview available."} Refresh before saving.
+                </p>
+              )}
+              {row && <RowEvidence row={row} separate={separate} />}
+            </section>
+          ) : (
+            <div className="flex justify-end border-t pt-5">
+              <Button type="submit">{pending ? "Saving…" : "Save job"}</Button>
+            </div>
+          )}
+        </fieldset>
+        {progress && <p role="status" className="text-sm font-medium">{progress}</p>}
+        {result.error && <p role="alert" className="text-sm text-destructive">{result.error}</p>}
+        {source?.success && (
+          <Button
+            type="button"
+            className="ml-auto flex"
+            disabled={!result.token || busy || row?.outcome !== "valid"}
+            onClick={() => reviewedSave(result.uncertain ? "lookup" : "confirm")}
+          >
+            {result.uncertain ? "Check saved rows" : "Save reviewed job"}
+          </Button>
+        )}
+      </form>
+    </div>
   );
 }

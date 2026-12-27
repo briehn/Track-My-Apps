@@ -1,63 +1,113 @@
 "use client";
 
 import { Menu } from "@base-ui/react/menu";
-import { ChevronDownIcon } from "lucide-react";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Download, FileSpreadsheet, FileText } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-const menuItemClassName =
-  "flex w-full cursor-default items-center rounded-md px-2.5 py-2 text-left text-sm text-slate-700 outline-none select-none data-[highlighted]:bg-slate-100 data-[highlighted]:text-slate-950 dark:text-slate-200 dark:data-[highlighted]:bg-slate-800 dark:data-[highlighted]:text-slate-50";
-
 type ExportJobMenuProps = {
   csvExportHref: string;
-  disabled: boolean;
-  disabledMessage: string;
+  scopeCount: number;
+  matchingCount: number;
+  scope: "active" | "archived";
   xlsxExportHref: string;
 };
 
 export function ExportJobMenu({
   csvExportHref,
-  disabled,
-  disabledMessage,
+  scopeCount,
+  matchingCount,
+  scope,
   xlsxExportHref,
 }: ExportJobMenuProps) {
-  if (disabled) {
-    return (
-      <button
-        type="button"
-        disabled
-        title={disabledMessage}
-        aria-label={`Export jobs unavailable. ${disabledMessage}.`}
-        className={cn(buttonVariants({ variant: "secondary" }))}
-      >
-        Export
-        <ChevronDownIcon aria-hidden="true" className="size-4" />
-      </button>
-    );
+  const [busy, setBusy] = useState(false);
+  const router = useRouter();
+  const [message, setMessage] = useState("");
+  async function download(href: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch(href, { cache: "no-store" });
+      if (response.redirected) {
+        router.replace("/sign-in");
+        return;
+      }
+      const name = response.headers
+        .get("Content-Disposition")
+        ?.match(/filename="(jobs-[\w-]+\.(?:csv|xlsx))"/)?.[1];
+      if (!response.ok || !name) throw new Error();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      setMessage("Download failed. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
+  if (!scopeCount && !matchingCount)
+    return <span className="folio-meta">No {scope} jobs to export</span>;
 
   return (
-    <Menu.Root modal={false}>
-      <Menu.Trigger
-        aria-label="Export jobs"
-        className={cn(buttonVariants({ variant: "secondary" }))}
+    <>
+      <Menu.Root
+        modal={false}
+        onOpenChange={(open, event) => {
+          // Keep the trigger focusable when the menu returns focus after selection.
+          if (open && busy) event.cancel();
+        }}
       >
-        Export
-        <ChevronDownIcon aria-hidden="true" className="size-4" />
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Positioner side="bottom" align="end" sideOffset={6}>
-          <Menu.Popup className="z-50 min-w-40 rounded-lg border border-slate-200 bg-white p-1 shadow-lg outline-none transition data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 dark:border-slate-700 dark:bg-slate-900">
-            <Menu.LinkItem href={csvExportHref} className={menuItemClassName} closeOnClick>
-              Export CSV
-            </Menu.LinkItem>
-            <Menu.LinkItem href={xlsxExportHref} className={menuItemClassName} closeOnClick>
-              Export XLSX
-            </Menu.LinkItem>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+        <Menu.Trigger
+          aria-disabled={busy}
+          aria-label="Export jobs"
+          className={cn(buttonVariants({ variant: "secondary" }))}
+        >
+          <Download aria-hidden="true" /> Export
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-50">
+            <Menu.Popup className="folio-menu" aria-label="Export jobs">
+              <Menu.Item
+                disabled={!scopeCount}
+                onClick={() => download(csvExportHref)}
+                className="folio-item"
+              >
+                <FileText className="size-5 shrink-0" aria-hidden />
+                <span>
+                  <strong>CSV · all {scopeCount} {scope} {scopeCount === 1 ? "job" : "jobs"}</strong>
+                  <span className="folio-meta block">Newest first, ignoring filters</span>
+                </span>
+              </Menu.Item>
+              <Menu.Item
+                disabled={!matchingCount}
+                onClick={() => download(xlsxExportHref)}
+                className="folio-item"
+              >
+                <FileSpreadsheet className="size-5 shrink-0" aria-hidden />
+                <span>
+                  <strong>
+                    XLSX ·{" "}
+                    {matchingCount
+                      ? matchingCount + " matching " + (matchingCount === 1 ? "job" : "jobs")
+                      : "no matches"}
+                  </strong>
+                  <span className="folio-meta block">
+                    {matchingCount ? "Uses applied filters and sort" : "Clear filters to export"}
+                  </span>
+                </span>
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+      <span role="status" className={`text-sm empty:hidden ${message ? "text-destructive" : "text-muted-foreground"}`}>
+        {busy ? "Preparing download…" : message}
+      </span>
+    </>
   );
 }
